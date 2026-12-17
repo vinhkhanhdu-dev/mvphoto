@@ -4,3 +4,5 @@ dist
 public/mediapipe
 # built apps go to GitHub Releases, not into the repository
 *.apk
+# the key that signs released apps: back it up somewhere safe, never commit it
+android/keys/
