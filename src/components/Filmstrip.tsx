@@ -1,20 +1,14 @@
 import { Check, CopyCheck, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { isEdited } from '../engine/edit';
 import { forget, refreshThumbs } from '../media';
-import { useStore } from '../store';
+import { useStore, type Photo } from '../store';
 
-export function Filmstrip() {
+export const Filmstrip = memo(function Filmstrip() {
   const photos = useStore((s) => s.photos);
   const currentId = useStore((s) => s.currentId);
   const selected = useStore((s) => s.selected);
-  const { open, toggleSelected, selectRange, selectAll, removePhoto, syncToSelected, set } =
-    useStore.getState();
-  const current = useRef<HTMLLIElement>(null);
-
-  useEffect(() => {
-    current.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [currentId]);
+  const { selectAll, syncToSelected, set } = useStore.getState();
 
   const others = selected.filter((id) => id !== currentId).length;
   const allSelected = selected.length === photos.length;
@@ -39,53 +33,62 @@ export function Filmstrip() {
         </button>
       </div>
       <ul>
-        {photos.map((p) => {
-          const isSelected = selected.includes(p.id);
-          return (
-            <li
-              key={p.id}
-              ref={p.id === currentId ? current : undefined}
-              data-current={p.id === currentId || undefined}
-              data-selected={isSelected || undefined}
-            >
-              <button
-                className="thumb"
-                aria-label={`Mở ${p.name}`}
-                aria-current={p.id === currentId}
-                title={p.name}
-                onClick={(e) => {
-                  if (e.shiftKey) selectRange(p.id);
-                  else if (e.ctrlKey || e.metaKey) toggleSelected(p.id);
-                  else open(p.id);
-                }}
-              >
-                <img src={p.thumb} alt="" />
-              </button>
-              <button
-                className="thumb-check"
-                role="checkbox"
-                aria-checked={isSelected}
-                aria-label={`Chọn ${p.name}`}
-                onClick={() => toggleSelected(p.id)}
-              >
-                {isSelected && <Check size={12} strokeWidth={3} />}
-              </button>
-              <button
-                className="thumb-remove"
-                aria-label={`Gỡ ${p.name} khỏi danh sách`}
-                title="Gỡ khỏi danh sách (file gốc không bị xóa)"
-                onClick={() => {
-                  removePhoto(p.id);
-                  forget(p.id);
-                }}
-              >
-                <X size={12} />
-              </button>
-              {isEdited(p.edit) && <span className="thumb-edited" title="Đã chỉnh sửa" />}
-            </li>
-          );
-        })}
+        {photos.map((p) => (
+          <Frame key={p.id} photo={p} isCurrent={p.id === currentId} isSelected={selected.includes(p.id)} />
+        ))}
       </ul>
     </footer>
   );
-}
+});
+
+/** One photo of the strip; only drawn again when something about that photo changed. */
+const Frame = memo(function Frame(props: { photo: Photo; isCurrent: boolean; isSelected: boolean }) {
+  const { photo: p, isCurrent, isSelected } = props;
+  const { open, toggleSelected, selectRange, removePhoto } = useStore.getState();
+  const item = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (isCurrent) item.current!.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [isCurrent]);
+  return (
+    <li
+      ref={item}
+      data-current={isCurrent || undefined}
+      data-selected={isSelected || undefined}
+    >
+      <button
+        className="thumb"
+        aria-label={`Mở ${p.name}`}
+        aria-current={isCurrent}
+        title={p.name}
+        onClick={(e) => {
+          if (e.shiftKey) selectRange(p.id);
+          else if (e.ctrlKey || e.metaKey) toggleSelected(p.id);
+          else open(p.id);
+        }}
+      >
+        <img src={p.thumb} alt="" />
+      </button>
+      <button
+        className="thumb-check"
+        role="checkbox"
+        aria-checked={isSelected}
+        aria-label={`Chọn ${p.name}`}
+        onClick={() => toggleSelected(p.id)}
+      >
+        {isSelected && <Check size={12} strokeWidth={3} />}
+      </button>
+      <button
+        className="thumb-remove"
+        aria-label={`Gỡ ${p.name} khỏi danh sách`}
+        title="Gỡ khỏi danh sách (file gốc không bị xóa)"
+        onClick={() => {
+          removePhoto(p.id);
+          forget(p.id);
+        }}
+      >
+        <X size={12} />
+      </button>
+      {isEdited(p.edit) && <span className="thumb-edited" title="Đã chỉnh sửa" />}
+    </li>
+  );
+});

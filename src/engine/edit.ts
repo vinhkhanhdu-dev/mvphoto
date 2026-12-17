@@ -148,13 +148,24 @@ export interface Crop {
   aspect: number | null;
 }
 
-/** Hex colours; how strongly each shows is the matching parameter in the `makeup` group. */
+export const LIP_STYLES = ['natural', 'matte', 'gloss', 'ombre', 'liner', 'full'] as const;
+export const BROW_STYLES = ['natural', 'straight', 'arched', 'sharp', 'thick', 'thin'] as const;
+export const LENS_STYLES = ['natural', 'ring', 'glow', 'blend'] as const;
+export type LipStyle = (typeof LIP_STYLES)[number];
+export type BrowStyle = (typeof BROW_STYLES)[number];
+export type LensStyle = (typeof LENS_STYLES)[number];
+
+/** Hex colours and styles; how strongly each shows is the matching parameter in the `makeup` group. */
 export interface Makeup {
   lip: string;
   blush: string;
   shadow: string;
   lens: string;
   hair: string;
+  brow: string;
+  lipStyle: LipStyle;
+  browStyle: BrowStyle;
+  lensStyle: LensStyle;
 }
 export const DEFAULT_MAKEUP: Makeup = {
   lip: '#c73347',
@@ -162,6 +173,10 @@ export const DEFAULT_MAKEUP: Makeup = {
   shadow: '#7a5240',
   lens: '#3f78b5',
   hair: '#6b3f26',
+  brow: '#35261d',
+  lipStyle: 'natural',
+  browStyle: 'natural',
+  lensStyle: 'natural',
 };
 
 /**
@@ -218,6 +233,14 @@ export const DEFAULT_EDIT: Edit = {
   makeup: DEFAULT_MAKEUP,
   heals: [],
 };
+
+/** Fills in what an edit saved by an older version does not have yet. */
+export const upgradeEdit = (edit: Edit): Edit => ({
+  ...DEFAULT_EDIT,
+  ...edit,
+  params: { ...DEFAULT_PARAMS, ...edit.params },
+  makeup: { ...DEFAULT_MAKEUP, ...edit.makeup },
+});
 
 /** True when the edit needs face landmarks or segmentation to render correctly. */
 export const needsAnalysis = ({ params, bg }: Edit) =>

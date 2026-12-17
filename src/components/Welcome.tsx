@@ -6,6 +6,7 @@ import {
   Layers,
   ScanFace,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Upload,
 } from 'lucide-react';
@@ -132,7 +133,7 @@ function Preview() {
 
 import { VersionLine } from './Update';
 
-export function Welcome({ onBrowse, onShoot }: { onBrowse: () => void; onShoot: () => void }) {
+export function Welcome({ onBrowse, onShoot, onTether }: { onBrowse: () => void; onShoot: () => void; onTether: () => void }) {
   return (
     <main className="welcome">
       <section className="hero">
@@ -153,6 +154,9 @@ export function Welcome({ onBrowse, onShoot }: { onBrowse: () => void; onShoot: 
             </button>
             <button className="hero-shoot" onClick={onShoot}>
               <Camera size={19} aria-hidden /> Chụp ảnh
+            </button>
+            <button className="hero-shoot" onClick={onTether}>
+              <Smartphone size={19} aria-hidden /> Chụp bằng điện thoại
             </button>
             <span className="hero-drop">
               <Upload size={15} aria-hidden /> hoặc kéo thả ảnh vào đây

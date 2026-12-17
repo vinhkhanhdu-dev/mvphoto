@@ -3,7 +3,8 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Zip, ZipPassThrough } from 'fflate';
-import { analyze, type Analysis } from './engine/analyze';
+import type { Analysis } from './engine/analyze';
+import { analyzePhoto } from './engine/analyzer';
 import { DEFAULT_EDIT, needsAnalysis, type Edit, type Heal, type Look, type Point } from './engine/edit';
 import { autoTone, colorStats, findHealSource, matchColors, strokeDabs } from './engine/math';
 import { measure } from './engine/scopes';
@@ -12,7 +13,8 @@ import { Renderer, type DeepImage } from './engine/renderer';
 import { decodeRaw, isRaw, readRawInfo, toBitmap } from './raw';
 import { useStore, type Photo } from './store';
 
-const PREVIEW_SIZE = 2560;
+/** A phone's screen shows no more than this, and every pixel is worked out again on each change. */
+const PREVIEW_SIZE = Math.min(screen.width, screen.height) < 600 ? 1600 : 2560;
 const THUMB_SIZE = 240;
 
 /** Keeps the most recently used values; evicted ones are cleaned up. */
@@ -84,7 +86,13 @@ export function getAnalysis(photo: Photo): Promise<Analysis> {
   return analyses.get(photo.id, () => {
     const { setAnalysis } = useStore.getState();
     setAnalysis(photo.id, { state: 'running', faces: 0 });
-    const job = queue.then(async () => analyze((await getPreview(photo)).bitmap));
+    let told = 0;
+    const tell = (progress: number) => {
+      if (progress - told < 0.03 && progress < 1) return;
+      told = progress;
+      setAnalysis(photo.id, { state: 'running', faces: 0, progress });
+    };
+    const job = queue.then(async () => analyzePhoto((await getPreview(photo)).bitmap, tell));
     queue = job.catch(() => {});
     job.then(
       (a) => setAnalysis(photo.id, { state: 'done', faces: a.faces.length }),
@@ -106,7 +114,10 @@ export function forget(id: string) {
 
 export async function importFiles(files: Iterable<File>) {
   const failed: string[] = [];
-  for (const file of files) {
+  const list = [...files];
+  const { set } = useStore.getState();
+  for (const [i, file] of list.entries()) {
+    set({ busy: list.length > 1 ? `Đang mở ảnh ${i + 1}/${list.length}` : 'Đang mở ảnh' });
     try {
       const { image, width, height } = await readImage(file);
       const thumb = await thumbUrl(image, image.width, image.height);
@@ -128,8 +139,9 @@ export async function importFiles(files: Iterable<File>) {
       failed.push(file.name);
     }
   }
+  set({ busy: null });
   if (failed.length) {
-    useStore.getState().set({
+    set({
       notice:
         !crossOriginIsolated && failed.some((name) => isRaw({ name }))
           ? 'Trang này chưa bật chế độ cách ly nên không mở được RAW. Xem mục "Đưa lên hosting" trong README.'

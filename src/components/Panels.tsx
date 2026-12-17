@@ -29,7 +29,7 @@ import {
   WandSparkles,
   type LucideIcon,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import {
   DEFAULT_CROP,
   DEFAULT_EDIT,
@@ -45,14 +45,17 @@ import { centredCrop } from '../engine/math';
 import { addBackgroundImage, autoToneFor, cloneLook, getAnalysis } from '../media';
 import { BRUSH_MAX, BRUSH_MIN, currentPhoto, useEdit, useStore, type Tab } from '../store';
 import { useMobile } from '../useMobile';
-import { Choice, CurveEditor, ParamSlider, Section, SectionTabs, Slider } from './controls';
+import { Choice, CurveEditor, ParamSlider, Section, SectionTabs, Slider, type SectionIcon } from './controls';
+import { Shutter } from './Loading';
 import { MakeupSections } from './Makeup';
+import { ParamTiles } from './ParamTiles';
 import { Presets } from './Presets';
 import { AnalysisPanel, ScopeDock } from './Scopes';
 
 const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: 'presets', label: 'Preset', icon: SwatchBook },
   { id: 'portrait', label: 'Chân dung', icon: ScanFace },
+  { id: 'heal', label: 'Xóa mụn', icon: Bandage },
   { id: 'makeup', label: 'Trang điểm', icon: Sparkles },
   { id: 'color', label: 'Màu', icon: SlidersHorizontal },
   { id: 'background', label: 'Nền', icon: Layers },
@@ -60,9 +63,11 @@ const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: 'analysis', label: 'Phân tích', icon: Activity },
 ];
 
-export function Panels() {
+export const Panels = memo(function Panels() {
   const tab = useStore((s) => s.tab);
   const set = useStore((s) => s.set);
+  const setBrush = useStore((s) => s.setBrush);
+  const brushing = useStore((s) => s.brush.on);
   const mobile = useMobile();
   // A phone starts with the tools folded away: the photo comes first.
   const [open, setOpen] = useState(false);
@@ -75,6 +80,7 @@ export function Panels() {
     // On a phone, tapping the open tool again folds it away to show more of the photo.
     setOpen(!(mobile && open && id === shown));
     set({ tab: id });
+    if (id === 'heal' && id !== shown) setBrush({ on: true });
   };
   const collapsed = mobile && !open;
   const sections = mobile
@@ -90,7 +96,7 @@ export function Panels() {
       <ScopeDock />
       <div className="tabs" role="tablist" aria-label="Công cụ">
         {tabs.map(({ id, label, icon: Icon }) => (
-          <button key={id} role="tab" aria-selected={shown === id && !collapsed} onClick={() => pick(id)}>
+          <button key={id} role="tab" aria-selected={shown === id && (!collapsed || (id === 'heal' && brushing))} onClick={() => pick(id)}>
             <Icon size={19} aria-hidden />
             {label}
           </button>
@@ -100,6 +106,7 @@ export function Panels() {
       <div className="panel" role="tabpanel">
         <SectionTabs.Provider value={sections}>
           {shown === 'presets' && <Presets />}
+          {shown === 'heal' && <HealPanel />}
           {shown === 'portrait' && <PortraitPanel />}
           {shown === 'makeup' && <MakeupPanel />}
           {shown === 'color' && <ColorPanel />}
@@ -118,7 +125,7 @@ export function Panels() {
       </button>
     </aside>
   );
-}
+});
 
 function ResetButton({ groups, label }: { groups: ParamGroup[]; label: string }) {
   const params = useEdit().params;
@@ -138,11 +145,13 @@ function ResetButton({ groups, label }: { groups: ParamGroup[]; label: string })
 
 function Group(props: {
   title: string;
-  icon: LucideIcon;
+  icon: SectionIcon;
   group: ParamGroup;
   open?: boolean;
   disabled?: boolean;
 }) {
+  const mobile = useMobile();
+  const keys = keysOf(props.group);
   return (
     <Section
       title={props.title}
@@ -150,9 +159,11 @@ function Group(props: {
       open={props.open}
       action={<ResetButton groups={[props.group]} label={props.title} />}
     >
-      {keysOf(props.group).map((k) => (
-        <ParamSlider key={k} name={k} disabled={props.disabled} />
-      ))}
+      {mobile ? (
+        <ParamTiles keys={keys} disabled={props.disabled} label={props.title} />
+      ) : (
+        keys.map((k) => <ParamSlider key={k} name={k} disabled={props.disabled} />)
+      )}
     </Section>
   );
 }
@@ -160,8 +171,10 @@ function Group(props: {
 function AnalysisNote({ needsFace }: { needsFace: boolean }) {
   const photo = useStore(currentPhoto);
   const status = useStore((s) => (s.currentId ? s.analysis[s.currentId] : undefined));
+  const mobile = useMobile();
   if (!photo) return null;
   if (status?.state === 'running') {
+    if (mobile) return null; // the photo itself shows it, and room is short here
     return <p className="note" role="status">Đang nhận diện khuôn mặt và nền. Lần đầu sẽ tải mô hình khoảng 20 MB.</p>;
   }
   if (status?.state === 'error') {
@@ -180,33 +193,29 @@ function AnalysisNote({ needsFace }: { needsFace: boolean }) {
   return null;
 }
 
-function HealSection() {
+/** The healing brush, a tool of its own: on as soon as it is opened. */
+function HealPanel() {
   const { heals } = useEdit();
   const brush = useStore((s) => s.brush);
   const { setBrush, clearHeals } = useStore.getState();
   const mobile = useMobile();
   return (
-    <Section
-      title="Cọ xóa mụn"
-      icon={Bandage}
-      action={
-        heals.length > 0 && (
-          <button className="link" onClick={clearHeals}>
-            Bỏ {heals.length} vết đã xóa
-          </button>
-        )
-      }
-    >
-      <button className="wide" aria-pressed={brush.on} onClick={() => setBrush({ on: !brush.on })}>
-        <Bandage size={16} aria-hidden /> {brush.on ? 'Đang bật cọ, nhấn để tắt' : 'Bật cọ'}
-      </button>
+    <div className="heal">
+      <div className="heal-row">
+        <button aria-pressed={brush.on} onClick={() => setBrush({ on: !brush.on })}>
+          <Bandage size={16} aria-hidden /> {brush.on ? 'Cọ đang bật' : 'Bật cọ'}
+        </button>
+        <button disabled={!heals.length} onClick={clearHeals}>
+          <RotateCcw size={15} aria-hidden /> {heals.length ? `Bỏ ${heals.length} vết đã xóa` : 'Chưa xóa vết nào'}
+        </button>
+      </div>
       <Slider label="Cỡ cọ" min={BRUSH_MIN} max={BRUSH_MAX} def={28} value={brush.size} onChange={(size) => setBrush({ size })} />
       <p className="hint">
         {mobile
-          ? 'Chạm vào mụn hoặc quét dọc vết sẹo. Dùng hai ngón để phóng to và di chuyển ảnh.'
+          ? 'Chạm vào mụn hoặc quét dọc vết sẹo. Hai ngón để phóng to.'
           : 'Nhấp vào mụn hoặc quét dọc vết sẹo, cọ lớn hơn vết một chút. Lăn chuột để phóng to, giữ nút giữa để di chuyển. Phím B bật tắt, [ và ] đổi cỡ.'}
       </p>
-    </Section>
+    </div>
   );
 }
 
@@ -215,7 +224,6 @@ function PortraitPanel() {
   const noFace = status?.state === 'done' && !status.faces;
   return (
     <>
-      <HealSection />
       <AnalysisNote needsFace />
       <Group title="Da" icon={Feather} group="skin" />
       <Group title="Mắt và răng" icon={Eye} group="features" disabled={noFace} />
@@ -332,7 +340,7 @@ function LookSection() {
         <p className="hint">Chọn một ảnh có màu bạn thích. Ảnh đang mở sẽ được chỉnh sáng tối và tông màu theo ảnh đó.</p>
       )}
       <label className="wide button" aria-disabled={busy || !photo || undefined}>
-        <ImagePlus size={16} aria-hidden /> {busy ? 'Đang đọc màu…' : look ? 'Đổi ảnh mẫu' : 'Chọn ảnh mẫu'}
+        {busy ? <Shutter size={16} /> : <ImagePlus size={16} aria-hidden />} {busy ? 'Đang đọc màu…' : look ? 'Đổi ảnh mẫu' : 'Chọn ảnh mẫu'}
         <input
           type="file"
           accept="image/*"

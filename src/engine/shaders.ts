@@ -1,5 +1,6 @@
 // Texture row 0 is the top of the photo, so v_uv has its origin at the top-left everywhere
 // except the final pass, which flips once for the canvas.
+import { LIP_REACH } from './landmarks';
 import { HEAL_RING, MAX_WARPS } from './math';
 
 export const VERTEX = `#version 300 es
@@ -20,8 +21,9 @@ float luma(vec3 c) { return dot(c, LUMA); }
 
 // Mask textures:
 //   u_maskA  r skin   g under-eye  b inside of mouth  a eyes
-//   u_maskB  r lips   g cheeks     b person           a unused
+//   u_maskB  r lips   g cheeks     b person           a depth in the lips
 //   u_maskC  r iris   g eyelids    b eyebrows         a hair
+//   u_shapes r styled eyebrows   g radius in the iris   b eyebrows to clear away, and eyes
 
 /** How much brighter and redder the rim of a blemish is than the rim of the skin covering it. */
 export const HEAL_RIM = `${HEAD}
@@ -103,9 +105,10 @@ uniform sampler2D u_img, u_fine, u_mid, u_broad, u_maskA, u_maskB;
 uniform vec2 u_eyeStep;
 uniform float u_smooth, u_texture, u_blemish, u_evenTone, u_shine, u_whiten, u_skinWarm;
 uniform float u_darkCircle, u_eyeBright, u_eyeClarity, u_teeth;
-uniform sampler2D u_maskC;
+uniform sampler2D u_maskC, u_shapes, u_bare;
+uniform int u_lipStyle, u_browStyle, u_lensStyle; // in the order of the lists in edit.ts
 uniform float u_lips, u_blush, u_eyeShadow, u_brows, u_lens, u_hairColor;
-uniform vec3 u_lipColor, u_blushColor, u_shadowColor, u_lensColor, u_hairTint;
+uniform vec3 u_lipColor, u_blushColor, u_shadowColor, u_lensColor, u_hairTint, u_browColor;
 
 /** The colour at a given brightness, as a dye would leave it. */
 vec3 dye(vec3 colour, float l) {
@@ -189,9 +192,39 @@ void main() {
 
   // Lipstick is part stain, which keeps the texture, and part pigment, which gives dark
   // and pale shades their real colour.
-  vec3 lip = mix(softLight(col, u_lipColor), u_lipColor * (0.42 + 0.95 * luma(col)), 0.45);
-  lip = mix(vec3(luma(lip)), lip, 1.1);
-  col = mix(col, clamp(lip, 0.0, 1.0), b.r * u_lips * 0.9);
+  if (u_lips > 0.0 && b.a < 0.995) {
+    float depth = b.a * ${LIP_REACH.toFixed(2)};
+    float area = b.r;
+    float cover = 0.9;
+    vec3 base = col;
+    vec3 ink = u_lipColor;
+    float pigment = 0.45;
+    vec3 even = texture(u_fine, v_uv).rgb;
+    if (u_lipStyle == 1) { // matte: opaque, with the shine and most of the creases gone
+      base = mix(col, even, 0.4);
+      base *= 1.0 - 0.3 * smoothstep(0.4, 0.8, luma(base));
+      pigment = 0.72;
+      cover = 1.0;
+    } else if (u_lipStyle == 3) { // ombre: full at the seam, gone by the outline
+      cover = mix(1.0, 0.1, smoothstep(0.2, 0.95, depth));
+    } else if (u_lipStyle == 4) { // liner: a darker line just inside the outline
+      ink *= 1.0 - 0.68 * smoothstep(0.58, 0.84, depth);
+      pigment = 0.6;
+    } else if (u_lipStyle == 5) { // fuller: the colour goes a little past the outline
+      area = max(area, (1.0 - smoothstep(1.08, 1.2, depth)) * (1.0 - a.b));
+      base = mix(col, even, 0.3 * smoothstep(0.9, 1.05, depth));
+      pigment = 0.62;
+    }
+    vec3 lip = mix(softLight(base, ink), ink * (0.42 + 0.95 * luma(base)), pigment);
+    lip = mix(vec3(luma(lip)), lip, 1.1);
+    if (u_lipStyle == 2) { // gloss: the light already on the lips, stronger, plus a wet band
+      float shine = max(luma(src) - luma(even), 0.0) * 4.0 + smoothstep(0.35, 0.7, luma(even)) * 0.22;
+      float band = exp(-pow((depth - 0.5) / 0.16, 2.0));
+      lip = mix(vec3(luma(lip)), lip, 1.15) * 0.96;
+      lip += (1.0 - lip) * clamp(shine * (0.5 + band), 0.0, 0.75);
+    }
+    col = mix(col, clamp(lip, 0.0, 1.0), area * u_lips * cover);
+  }
 
   vec3 cheek = softLight(col, u_blushColor);
   col = mix(col, cheek, b.g * a.r * u_blush * 0.6);
@@ -200,8 +233,21 @@ void main() {
   col = mix(col, clamp(shadow, 0.0, 1.0), c.g * u_eyeShadow * 0.75);
 
   // Only the hairs are darkened, not the skin between them.
-  float hairs = 1.0 - smoothstep(0.25, 0.7, luma(col));
-  col = mix(col, col * col * 0.85, c.b * u_brows * (0.35 + 0.65 * hairs));
+  vec3 shapes = texture(u_shapes, v_uv).rgb;
+  if (u_brows > 0.0) {
+    float hairs = 1.0 - smoothstep(0.25, 0.7, luma(col));
+    float area = c.b * (0.35 + 0.65 * hairs);
+    if (u_browStyle > 0) {
+      // Another shape: cover the old one with the skin around it, then draw the new one.
+      vec3 bare = texture(u_bare, v_uv).rgb;
+      bare += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.03;
+      area = clamp(shapes.r, 0.0, 1.0) * 0.92;
+      col = mix(col, bare, smoothstep(0.0, 0.7, shapes.b) * (1.0 - shapes.g) * (1.0 - a.a) * min(1.0, u_brows * 1.8));
+    }
+    float own = u_browStyle > 0 ? 0.95 : 0.6; // on bare skin there are no hairs to darken
+    vec3 drawn = mix(col * col * 0.85, u_browColor * (0.45 + 0.9 * luma(col)), own);
+    col = mix(col, drawn, area * (u_browStyle > 0 ? min(1.0, u_brows * 1.4) : u_brows));
+  }
 
   if (c.r > 0.004 && u_lens > 0.0) {
     float l = luma(col);
@@ -209,7 +255,12 @@ void main() {
     vec3 lens = dye(u_lensColor, pow(l, 0.8) * 1.25 + 0.03);
     lens = mix(lens, softLight(col, u_lensColor), 0.3);
     float glint = smoothstep(0.7, 0.92, l);
-    col = mix(col, clamp(lens, 0.0, 1.0), c.r * u_lens * (1.0 - glint) * 0.9);
+    float cover = 0.9;
+    float r = shapes.g;
+    if (u_lensStyle == 1) lens *= 1.0 - 0.8 * smoothstep(0.68, 0.95, r);             // dark rim
+    if (u_lensStyle == 2) lens += (u_lensColor * 0.5 + 0.12) * (1.0 - smoothstep(0.45, 0.85, r)); // lit from within
+    if (u_lensStyle == 3) cover *= smoothstep(0.42, 0.78, r);                       // own colour inside
+    col = mix(col, clamp(lens, 0.0, 1.0), c.r * u_lens * (1.0 - glint) * cover);
   }
 
   if (c.a > 0.004 && u_hairColor > 0.0) {

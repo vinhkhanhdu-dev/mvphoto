@@ -44,6 +44,12 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <!-- Shooting with a camera on a USB cable. -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <!-- Shooting with a camera or another phone on the same Wi-Fi: looking for it, and since
+         Android 17 being allowed to talk to it, asked for when that is first used. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Saving to Pictures needs asking only on Android 10 and older. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
 </manifest>

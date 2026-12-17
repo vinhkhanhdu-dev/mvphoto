@@ -1,11 +1,14 @@
 import { Aperture, Camera as CameraIcon, Columns2, Download, FolderOpen, Redo2, Undo2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Camera } from './components/Camera';
 import { ExportDialog } from './components/ExportDialog';
 import { Filmstrip } from './components/Filmstrip';
 import { Home } from './components/Home';
+import { BusyNote } from './components/Loading';
 import { Panels } from './components/Panels';
 import { Presets } from './components/Presets';
+import { Tether } from './components/Tether';
 import { UpdateBanner } from './components/Update';
 import { Viewer } from './components/Viewer';
 import { importFiles } from './media';
@@ -32,8 +35,8 @@ function useShortcuts() {
       else if (mod && key === 'a') s.selectAll(true);
       else if (mod && key === 'e' && s.currentId) s.set({ exporting: true });
       else if (!mod && key === 'b' && s.currentId) {
-        s.setBrush({ on: !(s.brush.on && s.tab === 'portrait') });
-        s.set({ tab: 'portrait' });
+        s.setBrush({ on: !(s.brush.on && s.tab === 'heal') });
+        s.set({ tab: 'heal' });
       } else if (!mod && key === 'escape' && s.brush.on) s.setBrush({ on: false });
       else if (!mod && key === '[') s.setBrush({ size: s.brush.size - 4 });
       else if (!mod && key === ']') s.setBrush({ size: s.brush.size + 4 });
@@ -57,7 +60,13 @@ function useShortcuts() {
 
 export function App() {
   useShortcuts();
-  const current = useStore(currentPhoto);
+  // Only what the bar shows, so that dragging a slider does not draw the whole app again.
+  const current = useStore(
+    useShallow((s) => {
+      const p = currentPhoto(s);
+      return p ? { name: p.name, width: p.width, height: p.height, past: p.past.length, future: p.future.length } : null;
+    }),
+  );
   // The library is where the app starts, and a tap on the logo away at any time.
   const [home, setHome] = useState(false);
   const photo = home ? null : current;
@@ -68,6 +77,7 @@ export function App() {
   const input = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
   const [shooting, setShooting] = useState(false);
+  const [tethering, setTethering] = useState(false);
   const mobile = useMobile();
 
   useEffect(() => {
@@ -78,6 +88,10 @@ export function App() {
 
   const browse = () => input.current!.click();
   const shoot = () => setShooting(true);
+  const tether = () => {
+    setShooting(false);
+    setTethering(true);
+  };
   /** Adds photos and, if asked, goes straight to the first of them. */
   const add = async (files: File[], show: boolean) => {
     const before = new Set(useStore.getState().photos.map((p) => p.id));
@@ -134,10 +148,10 @@ export function App() {
           )}
         </div>
         <div className="bar-group">
-          <button className="icon" disabled={!photo?.past.length} onClick={undo} aria-label="Hoàn tác" title="Hoàn tác (Ctrl+Z)">
+          <button className="icon" disabled={!photo?.past} onClick={undo} aria-label="Hoàn tác" title="Hoàn tác (Ctrl+Z)">
             <Undo2 size={17} />
           </button>
-          <button className="icon" disabled={!photo?.future.length} onClick={redo} aria-label="Làm lại" title="Làm lại (Ctrl+Shift+Z)">
+          <button className="icon" disabled={!photo?.future} onClick={redo} aria-label="Làm lại" title="Làm lại (Ctrl+Shift+Z)">
             <Redo2 size={17} />
           </button>
         </div>
@@ -170,13 +184,14 @@ export function App() {
           <Filmstrip />
         </>
       ) : (
-        <Home onBrowse={browse} onShoot={shoot} onOpen={() => setHome(false)} />
+        <Home onBrowse={browse} onShoot={shoot} onTether={tether} onOpen={() => setHome(false)} />
       )}
 
       {dropping && <div className="drop">Thả để thêm ảnh</div>}
       {exporting && <ExportDialog />}
       {shooting && (
         <Camera
+          onTether={tether}
           onClose={() => setShooting(false)}
           onShot={(file) => {
             setShooting(false);
@@ -184,7 +199,16 @@ export function App() {
           }}
         />
       )}
+      {tethering && (
+        <Tether
+          onDone={(files) => {
+            setTethering(false);
+            if (files.length) void add(files, true);
+          }}
+        />
+      )}
       <UpdateBanner />
+      <BusyNote />
       {notice && (
         <div className="notice" role="status">
           {notice}

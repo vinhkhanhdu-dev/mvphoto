@@ -1,6 +1,6 @@
 // The photos being worked on and the record of what was exported, kept on the device in
 // IndexedDB so that closing the app loses nothing.
-import { isEdited, type Edit } from './engine/edit';
+import { isEdited, upgradeEdit, type Edit } from './engine/edit';
 import { useStore } from './store';
 
 export interface SavedPhoto {
@@ -61,7 +61,7 @@ export const clearExports = () => run('exports', 'readwrite', (s) => s.clear());
 export const addExport = (record: Omit<SavedExport, 'id' | 'at'>) =>
   run('exports', 'readwrite', (s) => s.put({ ...record, id: crypto.randomUUID(), at: Date.now() }));
 
-export const wasEdited = (saved: SavedPhoto) => isEdited(saved.edit);
+export const wasEdited = (saved: SavedPhoto) => isEdited(upgradeEdit(saved.edit));
 
 /** Brings a saved photo back into the editor, with its edits, and shows it. */
 export function openSaved(saved: SavedPhoto) {
@@ -76,7 +76,7 @@ export function openSaved(saved: SavedPhoto) {
         width: saved.width,
         height: saved.height,
         thumb: saved.thumb ? URL.createObjectURL(saved.thumb) : '',
-        edit: saved.edit,
+        edit: upgradeEdit(saved.edit),
         past: [],
         future: [],
       },
@@ -87,7 +87,8 @@ export function openSaved(saved: SavedPhoto) {
 
 // ---------------------------------------------------------------- keeping the library up to date
 
-const SAVE_MS = 700;
+/** Longer than the wait before a new thumbnail, so an edit and its thumbnail are one write. */
+const SAVE_MS = 1500;
 /** Photos that are in the library already, so opening one is not taken for a new photo. */
 const known = new Set<string>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();

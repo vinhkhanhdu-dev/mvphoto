@@ -1,21 +1,28 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { memo, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { needsAnalysis, type Crop, type Edit, type Point } from '../engine/edit';
 import { clamp, orientedSize, outputSize } from '../engine/math';
 import { Renderer } from '../engine/renderer';
 import { getAnalysis, getBackground, getPreview, planHeal, updateThumb } from '../media';
-import { publishFrame } from '../scopeStore';
+import { publishFrame, useScopes } from '../scopeStore';
 import { currentPhoto, useStore } from '../store';
+import { useMobile } from '../useMobile';
+import { FaceSearch, Ghost, SearchNote, Shutter } from './Loading';
 
 const FULL_FRAME = { x: 0, y: 0, w: 1, h: 1 };
 const SCOPE_MS = 90;
 const MAX_ZOOM = 8;
 
-export function Viewer() {
+export const Viewer = memo(function Viewer() {
   const photo = useStore(currentPhoto);
   const tab = useStore((s) => s.tab);
   const compare = useStore((s) => s.compare);
   const showOriginal = useStore((s) => s.showOriginal);
-  const status = useStore((s) => (s.currentId ? s.analysis[s.currentId]?.state : undefined));
+  const analysis = useStore((s) => (s.currentId ? s.analysis[s.currentId] : undefined));
+  const status = analysis?.state;
+  const mobile = useMobile();
+  const docked = useScopes((s) => s.docked);
+  // A phone has no charts beside the photo; the curve and the analysis tab draw on the same figures.
+  const watched = (docked && !mobile) || tab === 'analysis' || tab === 'color';
   const set = useStore((s) => s.set);
 
   const stage = useRef<HTMLDivElement>(null);
@@ -109,12 +116,12 @@ export function Viewer() {
   const amount = showOriginal ? 1 : compare && !cropping ? split : 0;
 
   // Reading pixels back stalls the GPU, so the charts follow a drag at a lower rate.
-  const scopes = useRef({ time: 0, timer: 0, original: '' });
+  const scopes = useRef({ time: 0, timer: 0, original: '', cost: 0 });
   const measure = (e: Edit) => {
     const state = scopes.current;
     clearTimeout(state.timer);
     const run = () => {
-      state.time = performance.now();
+      const start = performance.now();
       try {
         const key = `${loadedId}|${revision}|${JSON.stringify(e.crop)}`;
         if (key !== state.original) {
@@ -125,8 +132,15 @@ export function Viewer() {
       } catch (error) {
         console.error(error);
       }
+      // The charts are drawn right after this; what comes next tells how long it all took.
+      state.time = performance.now();
+      setTimeout(() => {
+        state.time = performance.now();
+        state.cost = state.time - start;
+      });
     };
-    const wait = SCOPE_MS - (performance.now() - state.time);
+    // A slow machine spends at most a fifth of its time on them, so the photo stays in step.
+    const wait = Math.max(SCOPE_MS, state.cost * 4) - (performance.now() - state.time);
     if (wait <= 0) run();
     else state.timer = window.setTimeout(run, wait);
   };
@@ -135,10 +149,10 @@ export function Viewer() {
   useEffect(() => {
     if (!ready || !shown) return;
     const frame = requestAnimationFrame(() => {
-      if (draw(shown, amount)) measure(shown);
+      if (draw(shown, amount) && watched) measure(shown);
     });
     return () => cancelAnimationFrame(frame);
-  }, [ready, edit, cropping, amount, revision]);
+  }, [ready, edit, cropping, amount, revision, watched]);
 
   useEffect(() => {
     if (!ready || !photo || !photo.past.length) return;
@@ -146,8 +160,8 @@ export function Viewer() {
     const timer = setTimeout(() => {
       if (!draw(photo.edit, 0)) return;
       void updateThumb(photo.id, canvas.current!).catch(console.error);
-      draw(shown!, amount);
-    }, 500);
+      if (cropping || amount) draw(shown!, amount);
+    }, 800);
     return () => clearTimeout(timer);
   }, [ready, edit, status]);
 
@@ -214,7 +228,7 @@ export function Viewer() {
   // ------------------------------------------------------------ healing brush
 
   const brush = useStore((s) => s.brush);
-  const brushing = brush.on && tab === 'portrait' && ready && !showOriginal;
+  const brushing = brush.on && tab === 'heal' && ready && !showOriginal;
   const ring = useRef<HTMLDivElement>(null);
   /** The stroke being painted, in 0..1 of the frame. */
   const stroke = useRef<Point[] | null>(null);
@@ -294,13 +308,16 @@ export function Viewer() {
       onPointerLeave={() => ring.current?.removeAttribute('data-visible')}
       onDoubleClick={() => brushing || setView(view.zoom > 1 ? { zoom: 1, x: 0, y: 0 } : { zoom: 2.5, x: 0, y: 0 })}
     >
+      {photo && !fault && <Ghost photo={photo} ready={ready} style={{ left, top, width, height }} />}
       <div
         className="frame"
+        data-ready={ready || undefined}
         data-transparent={edit?.bg.mode === 'transparent' || undefined}
         style={{ left, top, width, height, visibility: ready ? 'visible' : 'hidden' }}
       >
         <canvas ref={canvas} aria-label={photo ? `Ảnh đang chỉnh: ${photo.name}` : undefined} />
         {compare && !cropping && !showOriginal && <SplitHandle value={split} onChange={setSplit} />}
+        {ready && status === 'running' && <FaceSearch />}
         {trail.length > 0 && (
           <svg className="trail" viewBox={`0 0 ${width} ${height}`} aria-hidden>
             <polyline
@@ -314,8 +331,12 @@ export function Viewer() {
         )}
       </div>
       {brushing && <div ref={ring} className="brush-ring" style={{ width: brush.size, height: brush.size }} aria-hidden />}
-      {photo && !ready && !fault && <p className="stage-note" role="status">Đang mở ảnh…</p>}
-      {ready && status === 'running' && <p className="stage-note" role="status">Đang nhận diện khuôn mặt…</p>}
+      {photo && !ready && !fault && (
+        <p className="stage-note load-note" role="status">
+          <Shutter /> Đang mở ảnh
+        </p>
+      )}
+      {ready && !fault && <SearchNote key={id} status={analysis} />}
       {fault && (
         <p className="stage-note" role="alert">
           {fault}
@@ -338,7 +359,7 @@ export function Viewer() {
       )}
     </div>
   );
-}
+});
 
 function SplitHandle({ value, onChange }: { value: number; onChange: (v: number) => void }) {
   const move = (e: PointerEvent<HTMLDivElement>) => {

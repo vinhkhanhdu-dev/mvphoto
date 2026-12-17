@@ -31,6 +31,16 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
+## Chụp bằng máy ảnh rời hoặc điện thoại khác
+
+Mở từ nút "Kết nối". Nối máy ảnh rời chỉ có trong app Android; web chỉ nối được với điện thoại có app. Phần nối máy nằm ở `android/…/tether`, giao diện ở
+`src/components/Tether.tsx` và `TetherHost.tsx`.
+
+- Máy ảnh: chuẩn PTP qua cáp USB hoặc PTP/IP qua Wi-Fi (cổng 15740), có lệnh riêng cho Canon, Nikon, Sony và Fujifilm. Fujifilm chỉ nối được bằng cáp.
+- Điện thoại khác có EditPhoto: cùng mạng Wi-Fi, cổng 47820, vào bằng mã 4 số. Hình truyền giữa hai máy không được mã hóa, nên đừng dùng trên Wi-Fi công cộng.
+- Web trên máy tính: trang gọi thẳng HTTP tới điện thoại ở cổng 47821 (`WebHost.java`, `src/webRemote.ts`), không qua máy chủ. Trang phải mở qua https hoặc localhost. Chrome và Edge sẽ hỏi quyền vào mạng nội bộ.
+- Kiểm thử phần nối máy bằng máy ảnh giả: `gradlew :app:testDebugUnitTest` trong thư mục `android`.
+
 ## Bản Android và cập nhật qua GitHub Releases
 
 - Build APK: đặt `JAVA_HOME` (JDK 21) và `ANDROID_HOME`, rồi chạy `npm run apk`. File nằm ở `android/app/build/outputs/apk/debug/app-debug.apk`.

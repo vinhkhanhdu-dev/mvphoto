@@ -1,80 +1,150 @@
-import { Brush, Eye, Heart, Scissors, Sparkles, type LucideIcon } from 'lucide-react';
-import { DEFAULT_MAKEUP, type Makeup, type ParamKey } from '../engine/edit';
+import { Ban, Pipette } from 'lucide-react';
+import { useEffect, useRef, type ComponentType, type ReactNode } from 'react';
+import {
+  DEFAULT_MAKEUP,
+  type BrowStyle,
+  type LensStyle,
+  type LipStyle,
+  type Makeup,
+  type ParamKey,
+} from '../engine/edit';
 import { useEdit, useStore } from '../store';
-import { ParamSlider, Section } from './controls';
+import { ParamSlider, Section, type SectionIcon } from './controls';
+import { Brow, BrowIcon, Cheek, CheekIcon, Hair, HairIcon, Iris, LensIcon, Lid, LidIcon, Lips, LipsIcon } from './FaceIcons';
+
+type ColorKey = 'lip' | 'lens' | 'brow' | 'shadow' | 'blush' | 'hair';
+type StyleKey = 'lipStyle' | 'lensStyle' | 'browStyle';
 
 interface Item {
   title: string;
-  icon: LucideIcon;
-  color: keyof Makeup;
+  icon: SectionIcon;
+  color: ColorKey;
   amount: ParamKey;
-  /** More sliders that belong with this one. */
-  extra?: ParamKey[];
   /** Hair is found without a face; the rest sit on face landmarks. */
   needsFace: boolean;
+  /** The thing being coloured, drawn in a given colour. */
+  Picture: ComponentType<{ color: string }>;
+  styles?: { key: StyleKey; label: string; options: { value: string; name: string; picture: (color: string) => ReactNode }[] };
   shades: [hex: string, name: string][];
 }
 
+const lip = (value: LipStyle, name: string) => ({ value, name, picture: (c: string) => <Lips color={c} style={value} /> });
+const lens = (value: LensStyle, name: string) => ({ value, name, picture: (c: string) => <Iris color={c} style={value} /> });
+const brow = (value: BrowStyle, name: string) => ({ value, name, picture: (c: string) => <Brow color={c} style={value} /> });
+
 const ITEMS: Item[] = [
   {
-    title: 'Son môi',
-    icon: Heart,
+    title: 'Môi',
+    icon: LipsIcon,
     color: 'lip',
     amount: 'lips',
     needsFace: true,
+    Picture: Lips,
+    styles: {
+      key: 'lipStyle',
+      label: 'Kiểu môi',
+      options: [
+        lip('natural', 'Tự nhiên'),
+        lip('matte', 'Lì'),
+        lip('gloss', 'Bóng'),
+        lip('ombre', 'Lòng môi'),
+        lip('liner', 'Kẻ viền'),
+        lip('full', 'Căng đầy'),
+      ],
+    },
     shades: [
-      ['#c21f33', 'Đỏ cổ điển'],
-      ['#7d1128', 'Đỏ rượu vang'],
+      ['#c21f33', 'Đỏ'],
+      ['#7d1128', 'Rượu vang'],
       ['#e8697a', 'Hồng đào'],
-      ['#d42a7b', 'Hồng fuchsia'],
+      ['#d42a7b', 'Fuchsia'],
       ['#b5655d', 'Hồng đất'],
-      ['#f0623e', 'Cam san hô'],
+      ['#f0623e', 'San hô'],
       ['#b8502e', 'Cam đất'],
       ['#c08a76', 'Nude'],
       ['#6e3a2c', 'Nâu'],
-      ['#7a2a55', 'Tím mận'],
+      ['#7a2a55', 'Mận'],
     ],
   },
   {
-    title: 'Lens mắt',
-    icon: Eye,
+    title: 'Chân mày',
+    icon: BrowIcon,
+    color: 'brow',
+    amount: 'brows',
+    needsFace: true,
+    Picture: Brow,
+    styles: {
+      key: 'browStyle',
+      label: 'Kiểu chân mày',
+      options: [
+        brow('natural', 'Dáng gốc'),
+        brow('straight', 'Ngang'),
+        brow('arched', 'Cong'),
+        brow('sharp', 'Xếch'),
+        brow('thick', 'Rậm'),
+        brow('thin', 'Mảnh'),
+      ],
+    },
+    shades: [
+      ['#17120f', 'Đen'],
+      ['#35261d', 'Nâu đen'],
+      ['#5a3d29', 'Nâu'],
+      ['#7c5a3e', 'Nâu sáng'],
+      ['#5f5a57', 'Xám tro'],
+      ['#7a4030', 'Nâu đỏ'],
+    ],
+  },
+  {
+    title: 'Mắt',
+    icon: LensIcon,
     color: 'lens',
     amount: 'lens',
     needsFace: true,
+    Picture: Iris,
+    styles: {
+      key: 'lensStyle',
+      label: 'Kiểu lens',
+      options: [
+        lens('natural', 'Tự nhiên'),
+        lens('ring', 'Viền đậm'),
+        lens('glow', 'Trong trẻo'),
+        lens('blend', 'Hai tông'),
+      ],
+    },
     shades: [
       ['#7a4a25', 'Nâu'],
-      ['#a8743a', 'Nâu mật ong'],
+      ['#a8743a', 'Mật ong'],
       ['#8a7a3a', 'Hazel'],
       ['#8c949c', 'Xám'],
-      ['#3f78b5', 'Xanh dương'],
+      ['#3f78b5', 'Xanh lam'],
       ['#8fc0d8', 'Xanh băng'],
       ['#4f8a5a', 'Xanh lục'],
       ['#7b5fb0', 'Tím'],
     ],
   },
   {
-    title: 'Phấn mắt và chân mày',
-    icon: Brush,
+    title: 'Phấn mắt',
+    icon: LidIcon,
     color: 'shadow',
     amount: 'eyeShadow',
-    extra: ['brows'],
     needsFace: true,
+    Picture: Lid,
     shades: [
       ['#7a5240', 'Nâu'],
       ['#d98a97', 'Hồng'],
       ['#e09a6a', 'Cam đào'],
       ['#b08a3a', 'Vàng đồng'],
       ['#6a5080', 'Tím khói'],
-      ['#2f3f6a', 'Xanh navy'],
+      ['#2f3f6a', 'Navy'],
       ['#55555c', 'Xám khói'],
     ],
   },
   {
     title: 'Má hồng',
-    icon: Sparkles,
+    icon: CheekIcon,
     color: 'blush',
     amount: 'blush',
     needsFace: true,
+    Picture: Cheek,
     shades: [
       ['#e2707a', 'Hồng'],
       ['#ee8f6e', 'Đào'],
@@ -84,77 +154,112 @@ const ITEMS: Item[] = [
     ],
   },
   {
-    title: 'Màu tóc',
-    icon: Scissors,
+    title: 'Tóc',
+    icon: HairIcon,
     color: 'hair',
     amount: 'hairColor',
     needsFace: false,
+    Picture: Hair,
     shades: [
       ['#15120f', 'Đen'],
       ['#3a271c', 'Nâu đen'],
-      ['#6b3f26', 'Nâu hạt dẻ'],
+      ['#6b3f26', 'Hạt dẻ'],
       ['#7a2e1e', 'Nâu đỏ'],
-      ['#b98a4a', 'Vàng mật ong'],
+      ['#b98a4a', 'Mật ong'],
       ['#d8cdb8', 'Bạch kim'],
       ['#8a8f96', 'Xám khói'],
       ['#6e1530', 'Đỏ rượu'],
       ['#e07aa0', 'Hồng'],
       ['#7a5fa8', 'Tím khói'],
-      ['#2a5fb8', 'Xanh dương'],
+      ['#2a5fb8', 'Xanh lam'],
       ['#4d6b4a', 'Xanh rêu'],
     ],
   },
 ];
 
+/** A row of pictures to pick from. Opens with the picked one in sight. */
+function Picks({ label, children }: { label: string; children: ReactNode }) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = row.current!;
+    const on = el.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (on) el.scrollLeft = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2;
+  }, []);
+  return (
+    <div ref={row} className="picks" role="group" aria-label={label}>
+      {children}
+    </div>
+  );
+}
+
 function MakeupItem({ item, disabled }: { item: Item; disabled: boolean }) {
   const { makeup, params } = useEdit();
   const setMakeup = useStore((s) => s.setMakeup);
   const change = useStore((s) => s.change);
-  const keys = [item.amount, ...(item.extra ?? [])];
+  const { Picture, styles } = item;
   const on = params[item.amount] > 0;
   const color = makeup[item.color];
+  const custom = on && color !== DEFAULT_MAKEUP[item.color] && !item.shades.some(([hex]) => hex === color);
   const off = () =>
     change((e) => ({
       ...e,
-      makeup: { ...e.makeup, [item.color]: DEFAULT_MAKEUP[item.color] },
-      params: { ...e.params, ...Object.fromEntries(keys.map((k) => [k, 0])) },
+      makeup: {
+        ...e.makeup,
+        [item.color]: DEFAULT_MAKEUP[item.color],
+        ...(styles && { [styles.key]: DEFAULT_MAKEUP[styles.key] }),
+      },
+      params: { ...e.params, [item.amount]: 0 },
     }));
   return (
-    <Section
-      title={item.title}
-      icon={item.icon}
-      action={
-        keys.some((k) => params[k] > 0) && (
-          <button className="link" aria-label={`Tắt ${item.title}`} onClick={off}>
-            Tắt
-          </button>
-        )
-      }
-    >
-      <div className="shades" role="group" aria-label={`Màu ${item.title}`}>
+    <Section title={item.title} icon={item.icon}>
+      {styles && (
+        <Picks label={styles.label}>
+          {styles.options.map((o) => (
+            <button
+              key={o.value}
+              className="pick pick-style"
+              aria-pressed={on && makeup[styles.key] === o.value}
+              disabled={disabled}
+              onClick={() => setMakeup({ [styles.key]: o.value } as Partial<Makeup>, item.amount)}
+            >
+              {o.picture(color)}
+              <span>{o.name}</span>
+            </button>
+          ))}
+        </Picks>
+      )}
+      <Picks label={`Màu: ${item.title}`}>
+        <button className="pick" aria-pressed={!on} disabled={disabled} onClick={off}>
+          <Ban className="pic" aria-hidden />
+          <span>Không</span>
+        </button>
         {item.shades.map(([hex, name]) => (
           <button
             key={hex}
-            aria-label={name}
-            title={name}
+            className="pick"
             aria-pressed={on && color === hex}
             disabled={disabled}
-            style={{ background: hex }}
             onClick={() => setMakeup({ [item.color]: hex }, item.amount)}
-          />
+          >
+            <Picture color={hex} />
+            <span>{name}</span>
+          </button>
         ))}
-        <input
-          type="color"
-          aria-label="Màu tùy chọn"
-          title="Màu tùy chọn"
-          disabled={disabled}
-          value={color}
-          onChange={(e) => setMakeup({ [item.color]: e.target.value }, item.amount)}
-        />
-      </div>
-      {keys.map((k) => (
-        <ParamSlider key={k} name={k} disabled={disabled} />
-      ))}
+        <label className="pick" data-on={custom || undefined} aria-disabled={disabled || undefined}>
+          <i className="pick-any" style={custom ? { background: color } : undefined}>
+            <Pipette size={14} aria-hidden />
+          </i>
+          <span>Tự chọn</span>
+          <input
+            type="color"
+            aria-label={`Màu tự chọn: ${item.title}`}
+            disabled={disabled}
+            value={color}
+            onChange={(e) => setMakeup({ [item.color]: e.target.value }, item.amount)}
+          />
+        </label>
+      </Picks>
+      <ParamSlider name={item.amount} disabled={disabled} />
     </Section>
   );
 }

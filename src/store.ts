@@ -22,8 +22,11 @@ export interface Photo {
   future: Edit[];
 }
 
-export type Tab = 'presets' | 'portrait' | 'makeup' | 'color' | 'background' | 'crop' | 'analysis';
-export type AnalysisStatus = { state: 'running' | 'done' | 'error'; faces: number; message?: string };
+export type Tab = 'presets' | 'heal' | 'portrait' | 'makeup' | 'color' | 'background' | 'crop' | 'analysis';
+export type AnalysisStatus = { state: 'running' | 'done' | 'error'; faces: number; message?: string;
+  /** Share of the AI models downloaded so far, while that is what it waits for. */
+  progress?: number;
+};
 
 interface State {
   photos: Photo[];
@@ -36,6 +39,8 @@ interface State {
   userPresets: Preset[];
   exporting: boolean;
   notice: string | null;
+  /** What the app is busy with, if there is something to wait for. */
+  busy: string | null;
   /** Healing brush; the size is its diameter in screen pixels. */
   brush: { on: boolean; size: number };
 }
@@ -66,7 +71,7 @@ interface Actions {
   setAnalysis(id: string, status: AnalysisStatus): void;
   addUserPreset(name: string): void;
   removeUserPreset(id: string): void;
-  set(patch: Partial<Pick<State, 'tab' | 'compare' | 'showOriginal' | 'exporting' | 'notice'>>): void;
+  set(patch: Partial<Pick<State, 'tab' | 'compare' | 'showOriginal' | 'exporting' | 'notice' | 'busy'>>): void;
 }
 
 export const BRUSH_MIN = 6;
@@ -108,6 +113,7 @@ export const useStore = create<State & Actions>((set, get) => {
     userPresets: loadUserPresets(),
     exporting: false,
     notice: null,
+    busy: null,
     brush: { on: false, size: 28 },
 
     addPhotos: (added) =>

@@ -1,5 +1,17 @@
 import type { Analysis } from './analyze';
-import { RETOUCH_GROUPS, keysOf, type Edit, type Heal, type ParamKey, type Params, type Point } from './edit';
+import {
+  BROW_STYLES,
+  LENS_STYLES,
+  LIP_STYLES,
+  RETOUCH_GROUPS,
+  keysOf,
+  type BrowStyle,
+  type Edit,
+  type Heal,
+  type ParamKey,
+  type Params,
+  type Point,
+} from './edit';
 import {
   HEAL_RING,
   MAX_WARPS,
@@ -12,6 +24,7 @@ import {
   rimWeights,
   warpPoint,
 } from './math';
+import { drawShapes } from './shapes';
 import { BLUR, COLOR, FINAL, HEAL, HEAL_RIM, RETOUCH, VERTEX, WARP } from './shaders';
 
 interface Texture {
@@ -40,12 +53,16 @@ type UniformValue = number | boolean | number[] | Float32Array | Texture;
 /** Above this size intermediates drop to 8 bits so a full resolution export fits in GPU memory. */
 const HALF_FLOAT_MAX_PIXELS = 14e6;
 const RETOUCH_KEYS = keysOf(...RETOUCH_GROUPS).filter((k) => k !== 'texture');
+/** Long side of the drawn eyebrows: finer than the masks, since single hairs show. */
+const SHAPES_SIZE = 2048;
 const CHANNEL = { skin: [1, 0, 0, 0], person: [0, 0, 1, 0], none: [0, 0, 0, 0] };
 
 class Program {
   private program: WebGLProgram;
   private locations = new Map<string, WebGLUniformLocation | null>();
   private types = new Map<string, number>();
+  private shaders: WebGLShader[];
+  private checked = false;
 
   constructor(
     private gl: WebGL2RenderingContext,
@@ -55,15 +72,26 @@ class Program {
       const shader = gl.createShader(type)!;
       gl.shaderSource(shader, source);
       gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) {
-        throw new Error(`Shader: ${gl.getShaderInfoLog(shader)}`);
-      }
       return shader;
     };
     this.program = gl.createProgram()!;
-    gl.attachShader(this.program, compile(gl.VERTEX_SHADER, VERTEX));
-    gl.attachShader(this.program, compile(gl.FRAGMENT_SHADER, fragment));
+    this.shaders = [compile(gl.VERTEX_SHADER, VERTEX), compile(gl.FRAGMENT_SHADER, fragment)];
+    for (const shader of this.shaders) gl.attachShader(this.program, shader);
     gl.linkProgram(this.program);
+  }
+
+  /**
+   * Asking how compiling went makes the page wait for it. Left until the first use, the
+   * browser gets to compile all programs side by side, and an unused one costs nothing.
+   */
+  private check() {
+    const { gl } = this;
+    this.checked = true;
+    for (const shader of this.shaders) {
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+        throw new Error(`Shader: ${gl.getShaderInfoLog(shader)}`);
+      }
+    }
     if (!gl.getProgramParameter(this.program, gl.LINK_STATUS) && !gl.isContextLost()) {
       throw new Error(`Program: ${gl.getProgramInfoLog(this.program)}`);
     }
@@ -78,6 +106,7 @@ class Program {
 
   draw(target: Target | null, w: number, h: number, uniforms: Record<string, UniformValue>) {
     const { gl } = this;
+    if (!this.checked) this.check();
     gl.useProgram(this.program);
     let unit = 0;
     for (const [name, value] of Object.entries(uniforms)) {
@@ -132,6 +161,10 @@ export class Renderer {
   private maskA: Texture | null = null;
   private maskB: Texture | null = null;
   private maskC: Texture | null = null;
+  /** What `drawShapes` made, for one style of eyebrow. */
+  private shapes: { texture: Texture; style: BrowStyle } | null = null;
+  /** Which version of the photo the skin under the eyebrows was worked out for. */
+  private bareKey = '';
   private background: { texture: Texture; bitmap: ImageBitmap } | null = null;
   private analysis: Analysis | null = null;
   private halfFloat: boolean;
@@ -194,6 +227,9 @@ export class Renderer {
     for (const mask of [this.maskA, this.maskB, this.maskC]) {
       if (mask) this.gl.deleteTexture(mask.tex);
     }
+    if (this.shapes) this.gl.deleteTexture(this.shapes.texture.tex);
+    this.shapes = null;
+    this.bareKey = '';
     this.analysis = analysis;
     this.maskA = analysis && this.dataTexture(analysis.w, analysis.h, analysis.maskA);
     this.maskB = analysis && this.dataTexture(analysis.w, analysis.h, analysis.maskB);
@@ -377,8 +413,17 @@ export class Renderer {
     }
     const out = this.target('retouched', src.w, src.h);
     const keys = keysOf(...RETOUCH_GROUPS);
+    const styled = makeup.browStyle !== 'natural' && params.brows > 0;
     const key = [this.healed.version, ...keys.map((k) => params[k]), ...Object.values(makeup)].join();
     if (key !== this.keys.retouch) {
+      const shapes = this.styled(src, makeup.browStyle);
+      const bareKey = `${makeup.browStyle}|${this.healed.version}`;
+      if (styled && this.bareKey !== bareKey) {
+        // Skin from close by runs in from all sides of the old eyebrow.
+        const around = { mask: shapes, channel: CHANNEL.person, scale: -1, bias: 1, range: 0 };
+        this.blur('bare', src, size(1000), 0.04 * face, aspect, around);
+        this.bareKey = bareKey;
+      }
       this.programs.retouch.draw(out, out.w, out.h, {
         u_img: src,
         u_fine: this.targets.get('fine')!,
@@ -387,6 +432,12 @@ export class Renderer {
         u_maskA: maskA,
         u_maskB: maskB,
         u_maskC: maskC,
+        u_shapes: shapes,
+        u_bare: this.targets.get('bare') ?? this.blank,
+        u_lipStyle: LIP_STYLES.indexOf(makeup.lipStyle),
+        u_browStyle: BROW_STYLES.indexOf(makeup.browStyle),
+        u_lensStyle: LENS_STYLES.indexOf(makeup.lensStyle),
+        u_browColor: hexToRgb(makeup.brow),
         u_eyeStep: [(0.012 * face) / aspect[0], (0.012 * face) / aspect[1]],
         ...this.percent(params, keys),
         u_lipColor: hexToRgb(makeup.lip),
@@ -398,6 +449,19 @@ export class Renderer {
       this.keys.retouch = key;
     }
     return out;
+  }
+
+  private styled(src: Texture, style: BrowStyle): Texture {
+    if (this.shapes?.style === style) return this.shapes.texture;
+    const { gl } = this;
+    if (this.shapes) gl.deleteTexture(this.shapes.texture.tex);
+    const k = Math.min(1, SHAPES_SIZE / Math.max(src.w, src.h));
+    const [w, h] = [Math.max(1, Math.round(src.w * k)), Math.max(1, Math.round(src.h * k))];
+    const picture = drawShapes(this.analysis!.faces, style, w, h);
+    const texture = this.texture(w, h);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+    this.shapes = { texture, style };
+    return texture;
   }
 
   private warp(image: Texture, params: Params, aspect: number[]) {

@@ -1,5 +1,5 @@
 import { Plus, X } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { DEFAULT_EDIT } from '../engine/edit';
 import { Renderer } from '../engine/renderer';
 import { getSmallPreview } from '../media';
@@ -14,8 +14,10 @@ const isActive = (preset: Preset, edit: typeof DEFAULT_EDIT) => {
   );
 };
 
-export function Presets() {
-  const photo = useStore(currentPhoto);
+export const Presets = memo(function Presets() {
+  const id = useStore((s) => s.currentId);
+  // Which preset matches can be worked out a moment later; a slider being dragged cannot wait.
+  const edit = useDeferredValue(useStore((s) => currentPhoto(s)?.edit));
   const change = useStore((s) => s.change);
   const userPresets = useStore((s) => s.userPresets);
   const addUserPreset = useStore((s) => s.addUserPreset);
@@ -31,8 +33,8 @@ export function Presets() {
     };
   }, []);
 
-  const id = photo?.id;
   useEffect(() => {
+    const photo = currentPhoto(useStore.getState());
     if (!photo) return;
     let stale = false;
     void (async () => {
@@ -47,6 +49,7 @@ export function Presets() {
           target.width = r.canvas.width;
           target.height = r.canvas.height;
           target.getContext('2d')!.drawImage(r.canvas, 0, 0);
+          target.dataset.ready = '';
         }
       }
       bitmap.close();
@@ -57,7 +60,11 @@ export function Presets() {
   }, [id]);
 
   const apply = (preset: Preset) => change((e) => applyPreset(e, preset));
-  const active = (preset: Preset) => !!photo && isActive(preset, photo.edit);
+  const matching = useMemo(() => {
+    const all = [...PORTRAIT_PRESETS, ...COLOR_PRESETS, ...userPresets];
+    return new Set(all.filter((p) => edit && isActive(p, edit)).map((p) => p.id));
+  }, [edit, userPresets]);
+  const active = (preset: Preset) => matching.has(preset.id);
   const save = (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -71,7 +78,7 @@ export function Presets() {
       <ul className="preset-list">
         {PORTRAIT_PRESETS.map((p) => (
           <li key={p.id}>
-            <button aria-pressed={active(p)} disabled={!photo} onClick={() => apply(p)}>
+            <button aria-pressed={active(p)} disabled={!id} onClick={() => apply(p)}>
               {p.name}
             </button>
           </li>
@@ -82,7 +89,7 @@ export function Presets() {
       <ul className="preset-grid">
         {COLOR_PRESETS.map((p) => (
           <li key={p.id}>
-            <button aria-pressed={active(p)} disabled={!photo} onClick={() => apply(p)}>
+            <button aria-pressed={active(p)} disabled={!id} onClick={() => apply(p)}>
               <canvas
                 aria-hidden
                 ref={(el) => {
@@ -100,7 +107,7 @@ export function Presets() {
         <ul className="preset-list">
           {userPresets.map((p) => (
             <li key={p.id}>
-              <button aria-pressed={active(p)} disabled={!photo} onClick={() => apply(p)}>
+              <button aria-pressed={active(p)} disabled={!id} onClick={() => apply(p)}>
                 {p.name}
               </button>
               <button className="icon" aria-label={`Xóa preset ${p.name}`} onClick={() => removeUserPreset(p.id)}>
@@ -116,13 +123,13 @@ export function Presets() {
           onChange={(e) => setName(e.target.value)}
           placeholder="Lưu chỉnh sửa hiện tại…"
           aria-label="Tên preset mới"
-          disabled={!photo}
+          disabled={!id}
           maxLength={40}
         />
-        <button className="icon" aria-label="Lưu preset" disabled={!photo || !name.trim()}>
+        <button className="icon" aria-label="Lưu preset" disabled={!id || !name.trim()}>
           <Plus size={16} />
         </button>
       </form>
     </aside>
   );
-}
+});

@@ -1,11 +1,13 @@
-import { ChevronDown, type LucideIcon } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import {
   createContext,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentType,
   type PointerEvent,
   type ReactNode,
 } from 'react';
@@ -15,6 +17,8 @@ import { clamp, curveTable } from '../engine/math';
 import { histogramPath, histogramPeak } from '../engine/scopes';
 import { useScopes } from '../scopeStore';
 import { currentPhoto, useStore } from '../store';
+
+export type SectionIcon = ComponentType<{ size?: number | string; className?: string }>;
 
 export function Slider(props: {
   label: string;
@@ -98,7 +102,7 @@ export const SectionTabs = createContext<{
 
 export function Section(props: {
   title: string;
-  icon?: LucideIcon;
+  icon?: SectionIcon;
   open?: boolean;
   action?: ReactNode;
   children: ReactNode;
@@ -110,15 +114,19 @@ export function Section(props: {
   useLayoutEffect(() => {
     if (chips) tabs.pick(props.title, true); // the first section in a tool opens by default
   }, [chips]);
+  const on = tabs?.active === props.title;
+  const chip = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (on) chip.current?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+  }, [on, tabs?.host]);
   if (tabs) {
-    const on = tabs.active === props.title;
     return (
       <>
         {tabs.host &&
           createPortal(
             <span className="seg-slot">
-              <button className="seg" aria-pressed={on} onClick={() => tabs.pick(props.title)}>
-                {Icon && <Icon size={14} aria-hidden />}
+              <button ref={chip} className="seg" aria-pressed={on} onClick={() => tabs.pick(props.title)}>
+                {Icon && <Icon size={16} />}
                 {props.title}
               </button>
               {on && props.action}
@@ -138,7 +146,7 @@ export function Section(props: {
       <header>
         <button className="section-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
           <ChevronDown size={14} aria-hidden />
-          {Icon && <Icon size={15} className="section-icon" aria-hidden />}
+          {Icon && <Icon size={15} className="section-icon" />}
           {props.title}
         </button>
         {open && props.action}
@@ -174,30 +182,42 @@ export function Choice<T extends string | number | null>(props: {
 }
 
 const GRID = [0.25, 0.5, 0.75];
+/** How near a point a press has to land to take hold of it, in screen pixels. */
+const GRASP = { mouse: 14, touch: 30 };
+const DOUBLE_MS = 350;
 
-/** Click to add a point, drag to move it, double-click to remove it. */
+/** Press to add a point, drag to move it; a picked point can be removed. */
 export function CurveEditor(props: { points: Point[]; onChange: (p: Point[]) => void }) {
   const { points, onChange } = props;
   const svg = useRef<SVGSVGElement>(null);
   const [active, setActive] = useState<number | null>(null);
+  const [picked, setPicked] = useState<number | null>(null);
+  const lastPress = useRef({ index: -1, time: 0 });
   // The curve reshapes the tones of the photo as it came in, so that is what sits behind it.
   const before = useScopes((s) => s.original);
 
+  const inner = (i: number) => i > 0 && i < points.length - 1;
   const locate = (e: PointerEvent): Point => {
     const r = svg.current!.getBoundingClientRect();
     return [clamp((e.clientX - r.left) / r.width), clamp(1 - (e.clientY - r.top) / r.height)];
   };
   const down = (e: PointerEvent) => {
     const at = locate(e);
-    let index = points.findIndex((p) => Math.hypot(p[0] - at[0], p[1] - at[1]) < 0.06);
-    if (index < 0) {
+    const r = svg.current!.getBoundingClientRect();
+    const far = points.map((p) => Math.hypot((p[0] - at[0]) * r.width, (p[1] - at[1]) * r.height));
+    let index = far.indexOf(Math.min(...far));
+    if (far[index] > (e.pointerType === 'mouse' ? GRASP.mouse : GRASP.touch)) {
       const next = [...points, at].sort((a, b) => a[0] - b[0]);
       index = next.indexOf(at);
       if (index === 0 || index === next.length - 1) return;
       onChange(next);
     }
+    const last = lastPress.current;
+    lastPress.current = { index, time: e.timeStamp };
+    if (last.index === index && e.timeStamp - last.time < DOUBLE_MS) return remove(index);
     svg.current!.setPointerCapture(e.pointerId);
     setActive(index);
+    setPicked(index);
   };
   const move = (e: PointerEvent) => {
     if (active === null) return;
@@ -209,7 +229,11 @@ export function CurveEditor(props: { points: Point[]; onChange: (p: Point[]) => 
     onChange(points.map((p, i): Point => (i === active ? [nx, y] : p)));
   };
   const remove = (i: number) => {
-    if (i > 0 && i < points.length - 1) onChange(points.filter((_, j) => j !== i));
+    if (!inner(i)) return;
+    setActive(null);
+    setPicked(null);
+    lastPress.current.index = -1;
+    onChange(points.filter((_, j) => j !== i));
   };
 
   const path = Array.from(curveTable(points, 64), (y, i) => `${(i / 63) * 100},${100 - y * 100}`);
@@ -218,6 +242,7 @@ export function CurveEditor(props: { points: Point[]; onChange: (p: Point[]) => 
       <svg
         ref={svg}
         viewBox="0 0 100 100"
+        preserveAspectRatio="none"
         role="img"
         aria-label="Đường cong tông màu"
         onPointerDown={down}
@@ -237,21 +262,30 @@ export function CurveEditor(props: { points: Point[]; onChange: (p: Point[]) => 
         ))}
         <polyline className="curve-line" points={path.join(' ')} />
         {points.map(([x, y], i) => (
-          <circle
-            key={i}
-            cx={x * 100}
-            cy={100 - y * 100}
-            r={2.6}
-            onDoubleClick={() => remove(i)}
-          />
+          // A line of no length with round ends: a dot that stays round however the chart is stretched.
+          <path key={i} className="curve-dot" data-on={i === picked || undefined} d={`M${x * 100} ${100 - y * 100}h0`} />
         ))}
       </svg>
-      <p className="hint">
-        Nhấp để thêm điểm, nhấp đúp vào điểm để xóa.
-        <button className="link" onClick={() => onChange(LINEAR_CURVE)}>
+      <div className="curve-foot">
+        <span className="hint">
+          {picked !== null && points[picked]
+            ? `Vào ${Math.round(points[picked][0] * 255)} → ra ${Math.round(points[picked][1] * 255)}`
+            : 'Chạm để thêm điểm, rồi kéo'}
+        </span>
+        <button className="link" disabled={picked === null || !inner(picked)} onClick={() => remove(picked!)}>
+          Xóa điểm
+        </button>
+        <button
+          className="link"
+          disabled={points === LINEAR_CURVE}
+          onClick={() => {
+            setPicked(null);
+            onChange(LINEAR_CURVE);
+          }}
+        >
           Đặt lại
         </button>
-      </p>
+      </div>
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   type Plane,
 } from './math';
 import type { Point } from './edit';
+import { BROWS, CHEEKS, EYES, IRISES, LIDS, LIPS, LIP_REACH, MOUTH, UNDER_EYES } from './landmarks';
 
 export interface Analysis {
   faces: Face[];
@@ -29,43 +30,60 @@ const SEGMENT_MODEL = `${MODELS}/image_segmenter/selfie_multiclass_256x256/float
 const MASK_SIZE = 1024;
 const NO_FACE_WIDTH = 0.2;
 
-// Landmark index loops from the MediaPipe face mesh.
-const EYES = [
-  [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246],
-  [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466],
-];
-const BROWS = [
-  [70, 63, 105, 66, 107, 55, 65, 52, 53, 46],
-  [300, 293, 334, 296, 336, 285, 295, 282, 283, 276],
-];
-const UNDER_EYES = [
-  [33, 7, 163, 144, 145, 153, 154, 155, 133, 244, 233, 232, 231, 230, 229, 228, 31, 226],
-  [263, 249, 390, 373, 374, 380, 381, 382, 362, 464, 453, 452, 451, 450, 449, 448, 261, 446],
-];
-const LIPS = [
-  61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185,
-];
-const MOUTH = [
-  78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191,
-];
-const CHEEKS = [50, 280];
-/** From the lash line up to just under the brow, where eye shadow goes. */
-const LIDS = [
-  [33, 246, 161, 160, 159, 158, 157, 173, 133, 189, 221, 222, 223, 224, 225, 113],
-  [263, 466, 388, 387, 386, 385, 384, 398, 362, 413, 441, 442, 443, 444, 445, 342],
-];
-/** Centre, then four points on the rim. */
-const IRISES = [
-  [468, 469, 470, 471, 472],
-  [473, 474, 475, 476, 477],
-];
+/** Works in a worker too, which has no document. */
+const newCanvas = (w: number, h: number) => {
+  if (typeof document === 'undefined') return new OffscreenCanvas(w, h) as unknown as HTMLCanvasElement;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  return canvas;
+};
+
+/** How far the one-off download of the models has come, 0..1. */
+export type OnProgress = (done: number) => void;
+// Used until the server has said how large each file is.
+const FACE_BYTES = 3.8e6;
+const SEGMENT_BYTES = 16.4e6;
+
+/** Fetches a model once and keeps it, so that later visits work without a connection. */
+async function fetchModel(url: string, onBytes: (got: number) => void): Promise<Uint8Array> {
+  const store = await globalThis.caches?.open('editphoto-models').catch(() => undefined);
+  const kept = await store?.match(url).catch(() => undefined);
+  if (kept) return new Uint8Array(await kept.arrayBuffer());
+  const response = await fetch(url);
+  if (!response.ok || !response.body) throw new Error(`${url}: ${response.status}`);
+  const parts: Uint8Array[] = [];
+  let got = 0;
+  for (const reader = response.body.getReader(); ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    onBytes((got += value.length));
+  }
+  const bytes = new Uint8Array(got);
+  let at = 0;
+  for (const part of parts) {
+    bytes.set(part, at);
+    at += part.length;
+  }
+  await store?.put(url, new Response(bytes)).catch(() => {}); // no room: download again next time
+  return bytes;
+}
 
 type Models = { face: FaceLandmarker; segment: ImageSegmenter };
 let models: Promise<Models> | null = null;
 
-function loadModels(): Promise<Models> {
+function loadModels(base: string, onProgress: OnProgress): Promise<Models> {
   models ??= (async () => {
-    const files = await FilesetResolver.forVisionTasks(`${import.meta.env.BASE_URL}mediapipe`);
+    const got = { face: 0, segment: 0 };
+    const tell = () => onProgress(Math.min(1, (got.face + got.segment) / (FACE_BYTES + SEGMENT_BYTES)));
+    const [files, faceModel, segmentModel] = await Promise.all([
+      // A module worker can only load the module build of the runtime.
+      FilesetResolver.forVisionTasks(base, typeof document === 'undefined'),
+      fetchModel(FACE_MODEL, (n) => ((got.face = n), tell())),
+      fetchModel(SEGMENT_MODEL, (n) => ((got.segment = n), tell())),
+    ]);
+    onProgress(1);
     const withFallback = async <T>(create: (delegate: 'GPU' | 'CPU') => Promise<T>) => {
       try {
         return await create('GPU');
@@ -73,23 +91,22 @@ function loadModels(): Promise<Models> {
         return create('CPU');
       }
     };
-    const [face, segment] = await Promise.all([
-      withFallback((delegate) =>
-        FaceLandmarker.createFromOptions(files, {
-          baseOptions: { modelAssetPath: FACE_MODEL, delegate },
-          runningMode: 'IMAGE',
-          numFaces: 8,
-        }),
-      ),
-      withFallback((delegate) =>
-        ImageSegmenter.createFromOptions(files, {
-          baseOptions: { modelAssetPath: SEGMENT_MODEL, delegate },
-          runningMode: 'IMAGE',
-          outputConfidenceMasks: true,
-          outputCategoryMask: false,
-        }),
-      ),
-    ]);
+    // One after the other: while starting, they share a global.
+    const face = await withFallback((delegate) =>
+      FaceLandmarker.createFromOptions(files, {
+        baseOptions: { modelAssetBuffer: faceModel.slice(), delegate },
+        runningMode: 'IMAGE',
+        numFaces: 8,
+      }),
+    );
+    const segment = await withFallback((delegate) =>
+      ImageSegmenter.createFromOptions(files, {
+        baseOptions: { modelAssetBuffer: segmentModel.slice(), delegate },
+        runningMode: 'IMAGE',
+        outputConfidenceMasks: true,
+        outputCategoryMask: false,
+      }),
+    );
     return { face, segment };
   })();
   models.catch(() => (models = null)); // let the next attempt retry the download
@@ -100,9 +117,7 @@ function drawScaled(bitmap: ImageBitmap, max: number, box = [0, 0, 1, 1]) {
   const sw = (box[2] - box[0]) * bitmap.width;
   const sh = (box[3] - box[1]) * bitmap.height;
   const k = Math.min(1, max / Math.max(sw, sh));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(sw * k));
-  canvas.height = Math.max(1, Math.round(sh * k));
+  const canvas = newCanvas(Math.max(1, Math.round(sw * k)), Math.max(1, Math.round(sh * k)));
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(
@@ -163,8 +178,9 @@ function detectFaces(face: FaceLandmarker, bitmap: ImageBitmap, faceSkin: Plane)
   return found;
 }
 
-export async function analyze(bitmap: ImageBitmap): Promise<Analysis> {
-  const { face, segment } = await loadModels();
+/** `base` is the address of the folder with MediaPipe's runtime. */
+export async function analyze(bitmap: ImageBitmap, base: string, onProgress: OnProgress): Promise<Analysis> {
+  const { face, segment } = await loadModels(base, onProgress);
   const { canvas, ctx } = drawScaled(bitmap, MASK_SIZE);
   const { width: w, height: h } = canvas;
   const n = w * h;
@@ -202,9 +218,7 @@ export async function analyze(bitmap: ImageBitmap): Promise<Analysis> {
   const widths = faces.map((f) => f.width).sort((a, b) => a - b);
   const faceWidth = widths.length ? widths[Math.floor(widths.length / 2)] : NO_FACE_WIDTH;
 
-  const layer = document.createElement('canvas');
-  layer.width = w;
-  layer.height = h;
+  const layer = newCanvas(w, h);
   const pen = layer.getContext('2d', { willReadFrequently: true })!;
   const long = Math.max(w, h);
   /** Draws a shape for every face, softened relative to the face size. */
@@ -237,6 +251,31 @@ export async function analyze(bitmap: ImageBitmap): Promise<Analysis> {
   const underEyes = paint(0.06, 0, (f) => UNDER_EYES.forEach((loop) => polygon(f, loop)));
   const mouth = paint(0.012, 0, (f) => polygon(f, MOUTH));
   const lips = paint(0.02, 0, (f) => polygon(f, LIPS));
+  // Where on the lips a pixel is: 0 at the seam, 1 on the outline, up to LIP_REACH past it.
+  // Both loops run the same way round, so the rings between them are a blend of the two.
+  const depth = new Float32Array(n).fill(1);
+  {
+    pen.fillStyle = '#fff';
+    pen.fillRect(0, 0, w, h);
+    pen.lineWidth = 0.01;
+    for (let step = 26; step >= 0; step--) {
+      const t = (step / 26) * LIP_REACH;
+      const ink = Math.round((step / 26) * 255);
+      pen.fillStyle = pen.strokeStyle = `rgb(${ink} ${ink} ${ink})`;
+      for (const { points } of faces) {
+        pen.beginPath();
+        LIPS.forEach((outer, i) => {
+          const [a, b] = [points[MOUTH[i]], points[outer]];
+          pen.lineTo((a[0] + (b[0] - a[0]) * t) * long, (a[1] + (b[1] - a[1]) * t) * long);
+        });
+        pen.closePath();
+        pen.fill();
+      }
+    }
+    const pixels = pen.getImageData(0, 0, w, h).data;
+    for (let i = 0; i < n; i++) depth[i] = pixels[i * 4] / 255;
+  }
+  const lipDepth = softBlur({ w, h, data: depth }, 0.008 * faceWidth * long);
   const cheeks = paint(0.16, 0, (f) =>
     CHEEKS.forEach((i) => {
       pen.beginPath();
@@ -281,7 +320,7 @@ export async function analyze(bitmap: ImageBitmap): Promise<Analysis> {
     maskB[i * 4] = lips.data[i] * (1 - mouth.data[i]) * 255;
     maskB[i * 4 + 1] = cheeks.data[i] * 255;
     maskB[i * 4 + 2] = person.data[i] * 255;
-    maskB[i * 4 + 3] = 255;
+    maskB[i * 4 + 3] = lipDepth.data[i] * 255;
   }
   return { faces, faceWidth, w, h, maskA, maskB, maskC };
 }

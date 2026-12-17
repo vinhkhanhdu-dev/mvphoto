@@ -1,4 +1,4 @@
-import { Camera, FolderOpen, ImagePlus, Share2, Trash2 } from 'lucide-react';
+import { Cable, Camera, FolderOpen, ImagePlus, Share2, Smartphone, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
   clearExports,
@@ -15,6 +15,7 @@ import {
 import { forget, isNative, shareFiles } from '../media';
 import { useStore } from '../store';
 import { Choice } from './controls';
+import { LibrarySkeleton } from './Loading';
 import { VersionLine } from './Update';
 import { Welcome } from './Welcome';
 
@@ -50,7 +51,8 @@ function Thumb({ blob }: { blob: Blob | null }) {
  * Where the app starts: the photos being worked on, ready to pick up again, and what was
  * exported. A first visit in a browser, with nothing to show yet, gets the introduction.
  */
-export function Home({ onBrowse, onShoot, onOpen }: { onBrowse: () => void; onShoot: () => void; onOpen: () => void }) {
+export function Home(props: { onBrowse: () => void; onShoot: () => void; onTether: () => void; onOpen: () => void }) {
+  const { onBrowse, onShoot, onTether, onOpen } = props;
   const [photos, setPhotos] = useState<SavedPhoto[] | null>(null);
   const [exports, setExports] = useState<SavedExport[]>([]);
   const [view, setView] = useState<View>('photos');
@@ -81,8 +83,8 @@ export function Home({ onBrowse, onShoot, onOpen }: { onBrowse: () => void; onSh
     return list.sort((a, b) => b.updatedAt - a.updatedAt);
   }, [photos, sort]);
 
-  if (!photos) return <main className="home" aria-busy />;
-  if (!isNative && !photos.length && !exports.length) return <Welcome onBrowse={onBrowse} onShoot={onShoot} />;
+  if (!photos) return <LibrarySkeleton />;
+  if (!isNative && !photos.length && !exports.length) return <Welcome onBrowse={onBrowse} onShoot={onShoot} onTether={onTether} />;
 
   const total = photos.reduce((sum, p) => sum + p.file.size, 0);
   const remove = async (photo: SavedPhoto) => {
@@ -116,6 +118,9 @@ export function Home({ onBrowse, onShoot, onOpen }: { onBrowse: () => void; onSh
           </p>
         </div>
         <div className="home-start">
+          <button onClick={onTether} title={isNative ? 'Kết nối máy ảnh' : 'Chụp bằng điện thoại'} aria-label={isNative ? 'Kết nối máy ảnh' : 'Chụp bằng điện thoại'}>
+            {isNative ? <Cable size={18} aria-hidden /> : <Smartphone size={18} aria-hidden />} Kết nối
+          </button>
           <button onClick={onShoot}>
             <Camera size={18} aria-hidden /> Chụp ảnh
           </button>
