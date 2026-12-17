@@ -2,12 +2,14 @@
 import {
   Blend,
   Brush,
+  Cloud,
   CircleDashed,
   Contrast,
   Eraser,
   Eye,
   Hand,
   Image as ImageIcon,
+  Mountain,
   Plus,
   Power,
   RotateCcw,
@@ -36,8 +38,10 @@ const KINDS: Record<RegionKind, { label: string; icon: SectionIcon; hint: string
   skin: { label: 'Da', icon: CheekIcon, hint: 'AI tự chọn da mặt, cổ, tay' },
   hair: { label: 'Tóc', icon: HairIcon, hint: 'AI tự chọn tóc' },
   clothes: { label: 'Quần áo', icon: Shirt, hint: 'AI tự chọn quần áo' },
+  sky: { label: 'Bầu trời', icon: Cloud, hint: 'AI tự chọn bầu trời. Ghép trời mây khác ở tab Nền' },
+  scene: { label: 'Khung cảnh', icon: Mountain, hint: 'AI tự chọn cảnh vật: mọi thứ trừ người và bầu trời' },
 };
-const ORDER: RegionKind[] = ['brush', 'linear', 'radial', 'person', 'background', 'skin', 'hair', 'clothes'];
+const ORDER: RegionKind[] = ['brush', 'linear', 'radial', 'person', 'background', 'skin', 'hair', 'clothes', 'sky', 'scene'];
 const COLOUR_SECTION = 'Chỉnh màu';
 
 /** Faces to pick from, with an entry for everybody. Shown only in a photo of several people. */

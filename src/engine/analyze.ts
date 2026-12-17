@@ -11,6 +11,7 @@ import {
   type Plane,
 } from './math';
 import type { Point } from './edit';
+import { findSky } from './sky';
 import { BROWS, CHEEKS, EYES, IRISES, LIDS, LIPS, LIP_REACH, MOUTH, OVAL, UNDER_EYES } from './landmarks';
 
 export interface Analysis {
@@ -22,6 +23,8 @@ export interface Analysis {
   maskA: Uint8Array;
   maskB: Uint8Array;
   maskC: Uint8Array;
+  /** Red: the sky. */
+  maskD: Uint8Array;
 }
 
 const MODELS = 'https://storage.googleapis.com/mediapipe-models';
@@ -320,7 +323,10 @@ export async function analyze(bitmap: ImageBitmap, base: string, onProgress: OnP
   const maskA = new Uint8Array(n * 4);
   const maskB = new Uint8Array(n * 4);
   const maskC = new Uint8Array(n * 4);
+  const maskD = new Uint8Array(n * 4);
+  const sky = findSky(rgba, guide, person);
   for (let i = 0; i < n; i++) {
+    maskD[i * 4] = sky.data[i] * 255;
     maskC[i * 4] = iris.data[i] * eyes.data[i] * 255;
     maskC[i * 4 + 1] = lids.data[i] * (1 - eyes.data[i]) * 255;
     maskC[i * 4 + 2] = brows.data[i] * 255;
@@ -335,5 +341,5 @@ export async function analyze(bitmap: ImageBitmap, base: string, onProgress: OnP
     maskB[i * 4 + 2] = Math.max(person.data[i], ovals.data[i]) * 255;
     maskB[i * 4 + 3] = lipDepth.data[i] * 255;
   }
-  return { faces, faceWidth, w, h, maskA, maskB, maskC };
+  return { faces, faceWidth, w, h, maskA, maskB, maskC, maskD };
 }

@@ -43,7 +43,8 @@ import {
   strokesToAdd,
 } from './regions';
 import { drawShapes } from './shapes';
-import { BLUR, COLOR, FINAL, HEAL, HEAL_RIM, REGION, RETOUCH, STROKE, VERTEX, WARP } from './shaders';
+import { SKIES, skyExtent, type Sky } from './sky';
+import { BLUR, COLOR, FINAL, HEAL, HEAL_RIM, REGION, RETOUCH, SKY, STROKE, VERTEX, WARP } from './shaders';
 
 interface Texture {
   tex: WebGLTexture;
@@ -172,7 +173,7 @@ const hexToRgb = (hex: string) =>
 export class Renderer {
   readonly maxSize: number;
   private gl: WebGL2RenderingContext;
-  private programs: Record<'blur' | 'rim' | 'heal' | 'retouch' | 'region' | 'stroke' | 'warp' | 'color' | 'final', Program>;
+  private programs: Record<'blur' | 'rim' | 'heal' | 'retouch' | 'region' | 'sky' | 'stroke' | 'warp' | 'color' | 'final', Program>;
   private targets = new Map<string, Target>();
   private blank: Texture;
   private curve: Texture;
@@ -181,6 +182,12 @@ export class Renderer {
   private maskA: Texture | null = null;
   private maskB: Texture | null = null;
   private maskC: Texture | null = null;
+  private maskD: Texture | null = null;
+  /** How far down the frame the sky reaches. */
+  private skyReach = 0;
+  private skyImage: { texture: Texture; bitmap: ImageBitmap; version: number } | null = null;
+  /** What the `skied` target was last drawn from. */
+  private skied: { key: string; heals: Heal[] | null } = { key: '', heals: null };
   /** What `drawShapes` made for each style of eyebrow in use. */
   private shapes = new Map<BrowStyle, Texture>();
   /** Which version of the photo the skin under the eyebrows of a style was worked out for. */
@@ -223,6 +230,7 @@ export class Renderer {
       heal: new Program(gl, HEAL),
       retouch: new Program(gl, RETOUCH),
       region: new Program(gl, REGION),
+      sky: new Program(gl, SKY),
       stroke: new Program(gl, STROKE),
       warp: new Program(gl, WARP),
       color: new Program(gl, COLOR),
@@ -254,7 +262,7 @@ export class Renderer {
   }
 
   setAnalysis(analysis: Analysis | null) {
-    for (const mask of [this.maskA, this.maskB, this.maskC]) {
+    for (const mask of [this.maskA, this.maskB, this.maskC, this.maskD]) {
       if (mask) this.gl.deleteTexture(mask.tex);
     }
     for (const shapes of this.shapes.values()) this.gl.deleteTexture(shapes.tex);
@@ -266,8 +274,24 @@ export class Renderer {
     this.maskA = analysis && this.dataTexture(analysis.w, analysis.h, analysis.maskA);
     this.maskB = analysis && this.dataTexture(analysis.w, analysis.h, analysis.maskB);
     this.maskC = analysis && this.dataTexture(analysis.w, analysis.h, analysis.maskC);
+    this.maskD = analysis?.maskD ? this.dataTexture(analysis.w, analysis.h, analysis.maskD) : null;
+    this.skyReach = analysis?.maskD ? skyExtent(analysis.maskD, analysis.w, analysis.h) : 0;
+    this.skied = { key: '', heals: null };
     this.skinReady = false;
     this.keys = { retouch: '', warp: '', local: '', bg: '' };
+  }
+
+  /** The picture a sky of kind 'image' is replaced with. */
+  setSkyImage(bitmap: ImageBitmap | null) {
+    if ((this.skyImage?.bitmap ?? null) === bitmap) return;
+    const version = (this.skyImage?.version ?? 0) + 1;
+    if (this.skyImage) this.gl.deleteTexture(this.skyImage.texture.tex);
+    this.skyImage = null;
+    if (!bitmap) return;
+    const { gl } = this;
+    const texture = this.texture(bitmap.width, bitmap.height);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+    this.skyImage = { texture, bitmap, version };
   }
 
   setBackground(bitmap: ImageBitmap | null) {
@@ -297,7 +321,7 @@ export class Renderer {
 
     const long = Math.max(src.w, src.h);
     const aspect = [src.w / long, src.h / long];
-    const retouched = this.retouch(this.heal(src, edit.heals), edit, aspect);
+    const retouched = this.retouch(this.swapSky(this.heal(src, edit.heals), edit.sky, aspect), edit, aspect);
     const { image, mask, reshape } = this.warp(retouched, edit, aspect);
     this.areaMasks = this.drawAreas(edit.regions, area, aspect, reshape);
     this.graded = this.grade(image, mask, edit, aspect);
@@ -370,6 +394,7 @@ export class Renderer {
     this.graded = null;
     this.setAnalysis(null);
     this.setBackground(null);
+    this.setSkyImage(null);
     this.canvas.width = this.canvas.height = 1;
   }
 
@@ -561,10 +586,51 @@ export class Renderer {
     return { image: out, mask: outMask, reshape: { key: shape, shared } };
   }
 
+  /** Another sky in place of the photo's own, before anything else is done to the picture. */
+  private swapSky(src: Texture, sky: Sky | undefined, aspect: number[]): Texture {
+    const image = sky?.kind === 'image' ? this.skyImage : null;
+    const on = !!sky && sky.kind !== 'none' && sky.amount > 0 && !!this.maskD && this.skyReach > 0 && (sky.kind !== 'image' || !!image);
+    const key = on ? JSON.stringify([sky, image?.version]) : '';
+    const fresh = key === this.skied.key && (!on || this.skied.heals === this.healed.done);
+    if (!fresh) {
+      this.skied = { key, heals: this.healed.done };
+      // Everything after this stage starts from another picture now.
+      this.healed.version++;
+      this.skinReady = false;
+    }
+    if (!on || !sky) return src;
+    const out = this.target('skied', src.w, src.h, this.deepSource ? 'always' : true);
+    if (fresh) return out;
+    const look = SKIES[sky.kind === 'image' || sky.kind === 'none' ? 'clear' : sky.kind];
+    // The picture covers the sky from its top edge down, cut at the sides or the bottom to fit.
+    const room = aspect[0] / Math.max(aspect[1] * this.skyReach, 0.05);
+    const shape = image ? image.bitmap.width / image.bitmap.height : room;
+    this.programs.sky.draw(out, src.w, src.h, {
+      u_img: src,
+      u_maskD: this.maskD!,
+      u_skyImage: image?.texture ?? this.blank,
+      u_useImage: image ? 1 : 0,
+      u_fit: shape > room ? [room / shape, 1] : [1, shape / room],
+      u_aspect: aspect,
+      u_amount: sky.amount / 100,
+      u_shift: sky.shift / 100,
+      u_reach: this.skyReach,
+      u_clouds: look.clouds,
+      u_scale: look.scale,
+      u_top: hexToRgb(look.top),
+      u_horizon: hexToRgb(look.horizon),
+      u_cloud: hexToRgb(look.cloud),
+      u_shade: hexToRgb(look.shade),
+    });
+    return out;
+  }
+
   private faceAt = (at: Point) => personIndex(this.analysis?.faces.slice(0, MAX_FACES).map(personOf) ?? [], at);
 
   /** An area the AI finds is there only once the photo has been analysed. */
-  private ready = (r: Region) => !isAuto(r.kind) || (!!this.maskB && (!r.who || this.faceAt(r.who) >= 0));
+  private ready = (r: Region) =>
+    !isAuto(r.kind) ||
+    (!!this.maskB && (!r.who || this.faceAt(r.who) >= 0) && (!!this.maskD || (r.kind !== 'sky' && r.kind !== 'scene')));
 
   /** Brings the masks of the areas up to date: two textures, with an area in each channel. */
   private drawAreas(
@@ -597,6 +663,7 @@ export class Renderer {
           u_maskA: this.maskA ?? this.blank,
           u_maskB: this.maskB ?? this.blank,
           u_maskC: this.maskC ?? this.blank,
+          u_maskD: this.maskD ?? this.blank,
           u_aspect: aspect,
           u_a: a,
           u_b: b,

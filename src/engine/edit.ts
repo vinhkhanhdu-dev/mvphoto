@@ -1,5 +1,8 @@
 // The complete, serialisable description of what was done to a photo.
 
+import { NO_SKY, type Sky } from './sky';
+export type { Sky } from './sky';
+
 export type ParamGroup =
   | 'skin'
   | 'features'
@@ -212,7 +215,7 @@ export type LocalKey = (typeof LOCAL_KEYS)[number];
 export type LocalParams = Record<LocalKey, number>;
 
 /** In the order of `u_kind` in the REGION shader. */
-export const REGION_KINDS = ['brush', 'linear', 'radial', 'person', 'background', 'skin', 'hair', 'clothes'] as const;
+export const REGION_KINDS = ['brush', 'linear', 'radial', 'person', 'background', 'skin', 'hair', 'clothes', 'sky', 'scene'] as const;
 export type RegionKind = (typeof REGION_KINDS)[number];
 
 /** One pull of the area brush. */
@@ -260,6 +263,7 @@ export interface Edit {
   heals: Heal[];
   regions: Region[];
   people: PersonEdit[];
+  sky: Sky;
 }
 
 export const DEFAULT_CROP: Crop = {
@@ -284,6 +288,7 @@ export const DEFAULT_EDIT: Edit = {
   heals: [],
   regions: [],
   people: [],
+  sky: NO_SKY,
 };
 
 /** Fills in what an edit saved by an older version does not have yet. */
@@ -292,11 +297,13 @@ export const upgradeEdit = (edit: Edit): Edit => ({
   ...edit,
   params: { ...DEFAULT_PARAMS, ...edit.params },
   makeup: { ...DEFAULT_MAKEUP, ...edit.makeup },
+  sky: { ...NO_SKY, ...edit.sky },
 });
 
 /** True when the edit needs face landmarks or segmentation to render correctly. */
-export const needsAnalysis = ({ params, bg, regions, people }: Edit) =>
+export const needsAnalysis = ({ params, bg, regions, people, sky }: Edit) =>
   bg.mode !== 'none' ||
+  (sky ?? NO_SKY).kind !== 'none' ||
   people.length > 0 ||
   regions.some((r) => !['brush', 'linear', 'radial'].includes(r.kind)) ||
   keysOf(...PORTRAIT_GROUPS).some((k) => k !== 'texture' && params[k] !== 0);

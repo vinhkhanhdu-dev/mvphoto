@@ -25,7 +25,7 @@ export const STROKE_POINTS = 48;
 /** Areas the AI finds, so they mean the same on every photo. */
 export const isAuto = (kind: RegionKind) => kind !== 'brush' && kind !== 'linear' && kind !== 'radial';
 /** Areas that can be limited to one person. */
-export const hasOwner = (kind: RegionKind) => isAuto(kind) && kind !== 'background';
+export const hasOwner = (kind: RegionKind) => isAuto(kind) && kind !== 'background' && kind !== 'sky' && kind !== 'scene';
 
 export const NO_LOCAL = Object.fromEntries(LOCAL_KEYS.map((k) => [k, 0])) as LocalParams;
 export const isPlain = (region: Region) => LOCAL_KEYS.every((k) => !region.params[k]);

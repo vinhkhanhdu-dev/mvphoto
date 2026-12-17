@@ -26,7 +26,7 @@ const post = (reply: Reply, transfer: Transferable[] = []) => self.postMessage(r
 self.onmessage = async ({ data: { id, bitmap, base } }: MessageEvent<Job>) => {
   try {
     const analysis = await analyze(bitmap, base, (progress) => post({ id, progress }));
-    post({ id, analysis }, [analysis.maskA.buffer, analysis.maskB.buffer, analysis.maskC.buffer]);
+    post({ id, analysis }, [analysis.maskA.buffer, analysis.maskB.buffer, analysis.maskC.buffer, analysis.maskD.buffer]);
   } catch (e) {
     post({ id, error: String(e) });
   } finally {

@@ -3,7 +3,7 @@ import { needsAnalysis, type Crop, type Edit, type Point, type Stroke } from '..
 import { clamp, orientedSize, outputSize } from '../engine/math';
 import { frameSpan, isPlain } from '../engine/regions';
 import { Renderer } from '../engine/renderer';
-import { getAnalysis, getBackground, getPreview, planHeal, updateThumb } from '../media';
+import { getAnalysis, getBackground, getPreview, getSkyImage, planHeal, updateThumb } from '../media';
 import { publishFrame, useScopes } from '../scopeStore';
 import { currentPhoto, useStore } from '../store';
 import { useMobile } from '../useMobile';
@@ -117,6 +117,7 @@ export const Viewer = memo(function Viewer() {
   const draw = (e: Edit, amount: number, mark: string | null = null) => {
     try {
       renderer.current?.setBackground(getBackground(e));
+      renderer.current?.setSkyImage(getSkyImage(e));
       renderer.current?.render(e, amount, mark);
       return true;
     } catch (error) {

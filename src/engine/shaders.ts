@@ -297,7 +297,7 @@ void main() {
 
 /** The area a region covers before anything is painted on it, in one channel of a mask. */
 export const REGION = `${HEAD}${OWNER}
-uniform sampler2D u_maskA, u_maskB, u_maskC;
+uniform sampler2D u_maskA, u_maskB, u_maskC, u_maskD;
 uniform vec2 u_aspect, u_a, u_b;
 uniform float u_angle, u_feather;
 uniform int u_kind; // in the order of REGION_KINDS in edit.ts
@@ -329,9 +329,60 @@ void main() {
         m *= smoothstep(0.5, 0.62, length(d * vec2(1.0, 0.8)));
       }
     }
-    if (u_kind != 4) m *= owned(p);
+    float sky = smoothstep(0.2, 0.8, texture(u_maskD, v_uv).r);
+    if (u_kind == 8) m = sky;
+    if (u_kind == 9) m = (1.0 - person) * (1.0 - sky); // the land, the buildings, the room
+    if (u_kind != 4 && u_kind < 8) m *= owned(p);
   }
   o = vec4(u_invert ? 1.0 - m : m);
+}`;
+
+/**
+ * Puts another sky where the photo's own is: one drawn here from a gradient and clouds of
+ * noise, or a picture. Everything is measured in shares of the frame, so an export of any size
+ * gets the clouds of the preview.
+ */
+export const SKY = `${HEAD}
+uniform sampler2D u_img, u_maskD, u_skyImage;
+uniform vec2 u_aspect, u_fit;
+uniform float u_amount, u_shift, u_reach, u_clouds, u_scale;
+uniform bool u_useImage;
+uniform vec3 u_top, u_horizon, u_cloud, u_shade;
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p) {
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 6; i++) { v += a * noise(p); p = p * 2.03 + 17.0; a *= 0.5; }
+  return v;
+}
+void main() {
+  vec4 old = texture(u_img, v_uv);
+  float m = smoothstep(0.2, 0.8, texture(u_maskD, v_uv).r) * u_amount;
+  if (m <= 0.0) { o = old; return; }
+  float y = clamp(v_uv.y / max(u_reach, 0.05), 0.0, 1.0); // 0 overhead, 1 at the horizon
+  vec3 sky;
+  if (u_useImage) {
+    sky = texture(u_skyImage, vec2(0.5 + (v_uv.x - 0.5) * u_fit.x + u_shift * (1.0 - u_fit.x) * 0.5, y * u_fit.y)).rgb;
+  } else {
+    sky = mix(u_top, u_horizon, pow(y, 0.75));
+    float wide = u_aspect.x / max(u_aspect.y * u_reach, 0.05);
+    // Clouds near the horizon are further away: smaller and closer together.
+    vec2 q = vec2((v_uv.x - 0.5) * wide * (1.0 + 1.6 * y) + u_shift * 3.0, y * (1.0 + 2.2 * y) * 1.6) * u_scale;
+    float edge = mix(0.72, 0.32, u_clouds);
+    float cover = smoothstep(edge, edge + 0.22, fbm(q));
+    float under = smoothstep(edge, edge + 0.4, fbm(q + vec2(0.0, 0.35)));
+    vec3 cloud = mix(mix(u_cloud, u_shade, under * 0.8), u_horizon, y * 0.5);
+    sky = mix(sky, cloud, cover * (1.0 - 0.35 * y));
+  }
+  o = vec4(mix(old.rgb, sky, m), old.a);
 }`;
 
 /** Part of a brush stroke. Drawn with MAX or MIN blending, so it never adds up with itself. */

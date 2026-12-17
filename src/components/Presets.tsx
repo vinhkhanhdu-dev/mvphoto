@@ -96,7 +96,7 @@ export const Presets = memo(function Presets() {
                   if (el) previews.current.set(p.id, el);
                 }}
               />
-              {p.name}
+              <span>{p.name}</span>
             </button>
           </li>
         ))}

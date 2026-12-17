@@ -230,6 +230,9 @@ export async function addBackgroundImage(file: File): Promise<string> {
   backgrounds.set(id, await scaledBitmap(file, 4096));
   return id;
 }
+/** The picture chosen as the new sky; it is kept with the background pictures. */
+export const getSkyImage = (edit: Edit) =>
+  (edit.sky?.kind === 'image' && edit.sky.imageId && backgrounds.get(edit.sky.imageId)) || null;
 export const getBackground = (edit: Edit) =>
   (edit.bg.mode === 'image' && edit.bg.imageId && backgrounds.get(edit.bg.imageId)) || null;
 
@@ -331,6 +334,7 @@ async function renderPhoto(r: Renderer, photo: Photo, source: ImageBitmap | Deep
   r.setSource(source);
   if (needsAnalysis(photo.edit)) r.setAnalysis(await getAnalysis(photo));
   r.setBackground(getBackground(photo.edit));
+  r.setSkyImage(getSkyImage(photo.edit));
   r.render(photo.edit);
 }
 
@@ -339,6 +343,7 @@ export const renderCutout = (bitmap: ImageBitmap, analysis: Analysis, edit: Edit
     r.setSource(bitmap);
     r.setAnalysis(analysis);
     r.setBackground(null);
+    r.setSkyImage(null);
     r.render(edit);
     return createImageBitmap(r.canvas as HTMLCanvasElement);
   });

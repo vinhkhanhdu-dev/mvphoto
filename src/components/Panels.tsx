@@ -28,6 +28,7 @@ import {
   Sun,
   SwatchBook,
   WandSparkles,
+  CloudSun,
   type LucideIcon,
 } from 'lucide-react';
 import { memo, useState, type ReactNode } from 'react';
@@ -44,6 +45,7 @@ import {
   type ParamGroup,
 } from '../engine/edit';
 import { centredCrop } from '../engine/math';
+import { NO_SKY, SKIES, type SkyPreset } from '../engine/sky';
 import { addBackgroundImage, autoToneFor, cloneLook, getAnalysis } from '../media';
 import { releasePerson, settingsOf } from '../engine/regions';
 import { BRUSH_MAX, BRUSH_MIN, currentPhoto, pickedPerson, useEdit, useStore, type Tab } from '../store';
@@ -390,6 +392,65 @@ const BG_COLORS = [
   ['#b3261e', 'Đỏ'],
 ];
 
+/** Swaps the sky for a drawn one or a picture; the AI finds where the sky is. */
+function SkySection() {
+  const sky = useEdit().sky ?? NO_SKY;
+  const setSky = useStore((s) => s.setSky);
+  const set = useStore((s) => s.set);
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      setSky({ kind: 'image', imageId: await addBackgroundImage(file) });
+    } catch {
+      set({ notice: `Không đọc được ${file.name}.` });
+    }
+  };
+  const on = sky.kind !== 'none';
+  return (
+    <Section
+      title="Bầu trời"
+      icon={CloudSun}
+      open={on}
+      action={
+        on && (
+          <button className="link" onClick={() => setSky({ kind: 'none' })}>
+            Trả trời cũ
+          </button>
+        )
+      }
+    >
+      <div className="skies" role="radiogroup" aria-label="Chọn bầu trời">
+        {(Object.keys(SKIES) as SkyPreset[]).map((id) => {
+          const { label, top, horizon, cloud } = SKIES[id];
+          return (
+            <button key={id} role="radio" aria-checked={sky.kind === id} onClick={() => setSky({ kind: id })}>
+              <i style={{ background: `radial-gradient(60% 34% at 30% 46%, ${cloud}, transparent 70%), radial-gradient(46% 26% at 72% 62%, ${cloud}cc, transparent 70%), linear-gradient(${top}, ${horizon})` }} />
+              {label}
+            </button>
+          );
+        })}
+        <label className="button" role="radio" aria-checked={sky.kind === 'image'}>
+          <i>
+            <ImagePlus size={18} aria-hidden />
+          </i>
+          Ảnh của bạn
+          <input type="file" accept="image/*" hidden onChange={(e) => void pick(e.target.files?.[0])} />
+        </label>
+      </div>
+      {on && (
+        <>
+          <Slider label="Độ hòa trộn" min={0} max={100} def={100} value={sky.amount} onChange={(amount) => setSky({ amount })} />
+          <Slider label="Dời mây ngang" min={-100} max={100} def={0} value={sky.shift} onChange={(shift) => setSky({ shift })} />
+        </>
+      )}
+      <p className="hint">
+        AI tự tìm bầu trời rồi ghép trời mới vào, giữ nguyên người và cảnh. Muốn chỉnh màu riêng cho trời hay cảnh vật, thêm vùng Bầu trời
+        hoặc Khung cảnh ở tab Vùng.
+      </p>
+    </Section>
+  );
+}
+
 function BackgroundPanel() {
   const { bg } = useEdit();
   const setBackground = useStore((s) => s.setBackground);
@@ -441,6 +502,7 @@ function BackgroundPanel() {
           <p className="hint">Xuất PNG hoặc WebP để giữ nền trong suốt. JPG sẽ có nền trắng.</p>
         )}
       </Section>
+      <SkySection />
     </>
   );
 }
