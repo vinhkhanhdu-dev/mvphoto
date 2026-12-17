@@ -648,3 +648,122 @@ li[data-selected] .thumb-check, li[data-selected] .thumb-check:hover { backgroun
   .lib-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
   .home-head .primary { padding: 0 14px; }
 }
+
+/* ---------------------------------------------------------------- motion */
+
+/* Everything moves by opacity and transform only, so it stays smooth on a phone. */
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes sink { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes from-left { from { opacity: 0; transform: translateX(-18px); } }
+@keyframes from-right { from { opacity: 0; transform: translateX(18px); } }
+@keyframes pop { from { opacity: 0; transform: scale(0.92); } }
+@keyframes bounce { 0% { transform: scale(0.75); } 60% { transform: scale(1.14); } 100% { transform: scale(1); } }
+@keyframes turn { to { transform: rotate(120deg); } }
+@keyframes sheen { 0%, 62% { transform: translateX(-130%) skewX(-18deg); } 100% { transform: translateX(330%) skewX(-18deg); } }
+@keyframes breathe { 50% { box-shadow: 0 0 26px rgb(var(--accent-rgb) / 0.6); } }
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+:root { --ease: cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* Buttons answer the finger. */
+button, .button { transition: background-color 0.12s, color 0.12s, box-shadow 0.18s, transform 0.14s var(--ease); }
+button:active:not(:disabled), .button:active { transform: scale(0.96); }
+.slider input[type='range']::-webkit-slider-thumb { transition: transform 0.14s var(--ease), box-shadow 0.14s; }
+.slider input[type='range']:active::-webkit-slider-thumb { transform: scale(1.18); }
+.slider label, .slider input[type='number'] { transition: color 0.15s; }
+
+/* The logo's shutter turns once on arrival and again whenever it is pressed. */
+.logo svg { animation: turn 0.9s var(--ease) 0.15s backwards reverse; }
+.brand:hover .logo svg { transform: rotate(60deg); transition: transform 0.5s var(--ease); }
+.brand:active .logo svg { transform: rotate(180deg); }
+.bar > *, .bar h1 { animation: sink 0.4s var(--ease) backwards; }
+.bar > :nth-child(2) { animation-delay: 0.04s; }
+.bar > :nth-child(n + 3) { animation-delay: 0.08s; }
+
+/* Arriving in the editor: the photo fades up while the tools slide in from their sides. */
+.stage { animation: fade 0.35s ease-out; }
+.presets { animation: from-left 0.4s var(--ease) backwards; }
+.panels { animation: from-right 0.4s var(--ease) backwards; }
+.strip { animation: rise 0.4s var(--ease) 0.05s backwards; }
+.stage-info, .stage-note { animation: rise 0.35s var(--ease) 0.2s backwards; }
+.strip li { animation: pop 0.3s var(--ease) backwards; }
+.thumb { transition: transform 0.18s var(--ease), box-shadow 0.18s, outline-color 0.18s; }
+.strip li:hover .thumb { transform: translateY(-2px); }
+
+/* Changing tool or section: its contents rise into place one after another. */
+.panel > * { animation: rise 0.28s var(--ease) backwards; }
+.panel > :nth-child(2) { animation-delay: 0.03s; }
+.panel > :nth-child(3) { animation-delay: 0.06s; }
+.panel > :nth-child(4) { animation-delay: 0.09s; }
+.panel > :nth-child(n + 5) { animation-delay: 0.12s; }
+.section-body { animation: sink 0.24s var(--ease) backwards; }
+.section-toggle svg:first-child { transition: rotate 0.2s var(--ease); }
+.tabs button { transition: color 0.15s, background 0.25s, box-shadow 0.25s, transform 0.14s var(--ease); }
+.tabs button[aria-selected='true'] svg { animation: bounce 0.36s var(--ease); }
+.choice button[aria-checked='true'], .seg[aria-pressed='true'] { animation: bounce 0.3s var(--ease); }
+.shades button { transition: scale 0.15s var(--ease), outline-color 0.15s, box-shadow 0.2s; }
+.shades button[aria-pressed='true'] { animation: bounce 0.32s var(--ease); }
+.preset-grid button canvas { transition: transform 0.2s var(--ease), box-shadow 0.2s, outline-color 0.2s; }
+.preset-grid button:hover canvas { transform: translateY(-2px); }
+.preset-grid button[aria-pressed='true'] canvas { animation: bounce 0.34s var(--ease); }
+.look, .note { animation: sink 0.3s var(--ease); }
+.scope-wait { background: linear-gradient(100deg, var(--plot) 40%, #0d1512 50%, var(--plot) 60%) 0 0 / 200% 100%; animation: shimmer 1.4s linear infinite; }
+
+/* Things that appear over the page. */
+.export[open] { animation: pop 0.26s var(--ease); }
+.export::backdrop { animation: fade 0.2s ease-out; }
+.purposes button { animation: rise 0.3s var(--ease) backwards; }
+.purposes button:nth-child(2) { animation-delay: 0.03s; }
+.purposes button:nth-child(3) { animation-delay: 0.06s; }
+.purposes button:nth-child(4) { animation-delay: 0.09s; }
+.purposes button:nth-child(5) { animation-delay: 0.12s; }
+.purposes button:nth-child(6) { animation-delay: 0.15s; }
+.purposes button[aria-checked='true'] svg { animation: bounce 0.34s var(--ease); }
+.export-fit, .export-size { animation: sink 0.25s var(--ease); }
+.notice, .update { animation: rise 0.35s var(--ease); }
+.drop { animation: fade 0.15s ease-out; }
+
+/* The library and the introduction build themselves up from the top. */
+.home > *, .welcome > * { animation: rise 0.45s var(--ease) backwards; }
+.home > :nth-child(2), .welcome > :nth-child(2) { animation-delay: 0.07s; }
+.home > :nth-child(n + 3), .welcome > :nth-child(n + 3) { animation-delay: 0.14s; }
+.hero-copy > * { animation: rise 0.5s var(--ease) backwards; }
+.hero-copy > :nth-child(2) { animation-delay: 0.06s; }
+.hero-copy > :nth-child(3) { animation-delay: 0.12s; }
+.hero-copy > :nth-child(4) { animation-delay: 0.18s; }
+.hero-copy > :nth-child(5) { animation-delay: 0.24s; }
+.mock { animation: pop 0.6s var(--ease) 0.15s backwards; }
+.lib-grid li, .lib-list li, .features li { animation: rise 0.4s var(--ease) backwards; }
+:is(.lib-grid, .lib-list, .features) li:nth-child(2) { animation-delay: 0.04s; }
+:is(.lib-grid, .lib-list, .features) li:nth-child(3) { animation-delay: 0.08s; }
+:is(.lib-grid, .lib-list, .features) li:nth-child(4) { animation-delay: 0.12s; }
+:is(.lib-grid, .lib-list, .features) li:nth-child(5) { animation-delay: 0.16s; }
+:is(.lib-grid, .lib-list, .features) li:nth-child(6) { animation-delay: 0.2s; }
+:is(.lib-grid, .lib-list, .features) li:nth-child(n + 7) { animation-delay: 0.24s; }
+.lib-card { transition: background-color 0.15s, box-shadow 0.2s, transform 0.2s var(--ease); }
+.lib-card:hover:not(:disabled) { transform: translateY(-3px); }
+.lib-card img { transition: transform 0.4s var(--ease); }
+.lib-card:hover img { transform: scale(1.05); }
+.lib-edited { animation: pop 0.3s var(--ease) 0.3s backwards; }
+.home-empty svg { animation: bounce 0.5s var(--ease) 0.2s backwards; }
+
+/* The one button that starts everything catches the light now and then. */
+:is(.hero-actions, .home-head, .home-empty) .primary { position: relative; overflow: hidden; animation: breathe 3.2s ease-in-out infinite; }
+:is(.hero-actions, .home-head, .home-empty) .primary::after { content: ''; position: absolute; inset: 0 auto 0 0; width: 34%; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.55), transparent); animation: sheen 4.2s ease-in-out infinite; pointer-events: none; }
+
+@media (max-width: 900px) {
+  /* On a phone the tools come up from the bottom edge, where they live. */
+  .panels { animation-name: rise; }
+  .panel { animation: rise 0.3s var(--ease); }
+  .segs { animation: fade 0.3s ease-out; }
+  .seg-slot { animation: from-right 0.3s var(--ease) backwards; }
+  .seg-slot:nth-child(2) { animation-delay: 0.04s; }
+  .seg-slot:nth-child(3) { animation-delay: 0.08s; }
+  .seg-slot:nth-child(n + 4) { animation-delay: 0.12s; }
+}
+
+/* For people who have asked their device for less movement: none of the above. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
