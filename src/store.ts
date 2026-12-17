@@ -1,13 +1,21 @@
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import {
   DEFAULT_EDIT,
+  PARAMS,
+  PORTRAIT_GROUPS,
   type Background,
   type Crop,
   type Edit,
   type Heal,
   type Makeup,
   type ParamKey,
+  type Params,
+  type Region,
+  type RegionKind,
+  type Stroke,
 } from './engine/edit';
+import { MAX_REGIONS, changePerson, newRegion, settingsOf, settled, shareRegions, type Person } from './engine/regions';
 import { loadUserPresets, saveUserPresets, type Preset } from './presets';
 
 export interface Photo {
@@ -22,10 +30,12 @@ export interface Photo {
   future: Edit[];
 }
 
-export type Tab = 'presets' | 'heal' | 'portrait' | 'makeup' | 'color' | 'background' | 'crop' | 'analysis';
+export type Tab = 'presets' | 'heal' | 'region' | 'portrait' | 'makeup' | 'color' | 'background' | 'crop' | 'analysis';
 export type AnalysisStatus = { state: 'running' | 'done' | 'error'; faces: number; message?: string;
   /** Share of the AI models downloaded so far, while that is what it waits for. */
   progress?: number;
+  /** From left to right, each with a small picture; only in a photo of several people. */
+  people?: (Person & { face: string })[];
 };
 
 interface State {
@@ -43,6 +53,10 @@ interface State {
   busy: string | null;
   /** Healing brush; the size is its diameter in screen pixels. */
   brush: { on: boolean; size: number };
+  /** The area being worked on, what its brush does, and whether it is shown in red. */
+  region: { id: string | null; paint: 'add' | 'erase' | null; size: number; peek: boolean };
+  /** The person portrait settings go to, counted from the left. Null: everybody. */
+  who: number | null;
 }
 
 interface Actions {
@@ -60,6 +74,14 @@ interface Actions {
   setCrop(patch: Partial<Crop>): void;
   /** Picks a colour; `show` also turns that item on if it is still at zero. */
   setMakeup(patch: Partial<Makeup>, show?: ParamKey): void;
+  /** The same for several things at once, for whoever is picked. */
+  setPortrait(patch: { params?: Partial<Params>; makeup?: Partial<Makeup> }, key?: string): void;
+  addRegion(kind: RegionKind): void;
+  /** Changes sharing a key in quick succession are one undo step. */
+  changeRegion(id: string, patch: Partial<Region>, key?: string): void;
+  addStroke(id: string, stroke: Stroke): void;
+  removeRegion(id: string): void;
+  setRegion(patch: Partial<State['region']>): void;
   addHeal(heal: Heal): void;
   clearHeals(): void;
   setBrush(patch: Partial<State['brush']>): void;
@@ -71,11 +93,13 @@ interface Actions {
   setAnalysis(id: string, status: AnalysisStatus): void;
   addUserPreset(name: string): void;
   removeUserPreset(id: string): void;
-  set(patch: Partial<Pick<State, 'tab' | 'compare' | 'showOriginal' | 'exporting' | 'notice' | 'busy'>>): void;
+  set(patch: Partial<Pick<State, 'tab' | 'compare' | 'showOriginal' | 'exporting' | 'notice' | 'busy' | 'who'>>): void;
 }
 
 export const BRUSH_MIN = 6;
 export const BRUSH_MAX = 120;
+export const REGION_BRUSH_MIN = 10;
+export const REGION_BRUSH_MAX = 300;
 const HISTORY_LIMIT = 100;
 const MAKEUP_START = 60;
 const MERGE_MS = 700;
@@ -115,6 +139,8 @@ export const useStore = create<State & Actions>((set, get) => {
     notice: null,
     busy: null,
     brush: { on: false, size: 28 },
+    region: { id: null, paint: null, size: 70, peek: false },
+    who: null,
 
     addPhotos: (added) =>
       set((s) => ({
@@ -157,21 +183,54 @@ export const useStore = create<State & Actions>((set, get) => {
     selectAll: (all) => set((s) => ({ selected: all ? s.photos.map((p) => p.id) : [] })),
 
     change,
-    setParam: (key, value) =>
-      change((e) => ({ ...e, params: { ...e.params, [key]: value } }), key),
+    setParam: (key, value) => {
+      if (PORTRAIT_GROUPS.includes(PARAMS[key].group)) get().setPortrait({ params: { [key]: value } }, key);
+      else change((e) => ({ ...e, params: { ...e.params, [key]: value } }), key);
+    },
+    setPortrait: ({ params, makeup }, key) => {
+      const person = pickedPerson(get());
+      if (person) change((e) => changePerson(e, person, { params, makeup }), key && `${key}@${get().who}`);
+      else change((e) => ({ ...e, params: { ...e.params, ...params }, makeup: { ...e.makeup, ...makeup } }), key);
+    },
     setBackground: (patch) =>
       change((e) => ({ ...e, bg: { ...e.bg, ...patch } }), `bg-${Object.keys(patch)}`),
     setCrop: (patch) =>
       change((e) => ({ ...e, crop: { ...e.crop, ...patch } }), `crop-${Object.keys(patch)}`),
-    setMakeup: (patch, show) =>
+    setMakeup: (patch, show) => {
+      const edit = currentPhoto(get())?.edit;
+      if (!edit) return;
+      const hidden = show && !settled(edit, pickedPerson(get())).params[show];
+      const params = hidden ? { [show]: MAKEUP_START } : {};
+      get().setPortrait({ makeup: patch, params }, `makeup-${Object.keys(patch)}`);
+    },
+
+    addRegion: (kind) => {
+      const photo = currentPhoto(get());
+      if (!photo || photo.edit.regions.length >= MAX_REGIONS) return;
+      const people = get().analysis[photo.id]?.people ?? [];
+      const region = newRegion(kind, photo.width, photo.height, photo.edit.crop, people);
+      change((e) => ({ ...e, regions: [...e.regions, region] }));
+      get().setRegion({ id: region.id, paint: kind === 'brush' ? 'add' : null });
+    },
+    changeRegion: (id, patch, key) =>
       change(
-        (e) => ({
-          ...e,
-          makeup: { ...e.makeup, ...patch },
-          params: show && !e.params[show] ? { ...e.params, [show]: MAKEUP_START } : e.params,
-        }),
-        `makeup-${Object.keys(patch)}`,
+        (e) => ({ ...e, regions: e.regions.map((r) => (r.id === id ? { ...r, ...patch } : r)) }),
+        key && `region-${id}-${key}`,
       ),
+    addStroke: (id, stroke) =>
+      change((e) => ({
+        ...e,
+        regions: e.regions.map((r) => (r.id === id ? { ...r, strokes: [...r.strokes, stroke] } : r)),
+      })),
+    removeRegion: (id) => {
+      change((e) => ({ ...e, regions: e.regions.filter((r) => r.id !== id) }));
+      get().setRegion({ id: currentPhoto(get())?.edit.regions.at(-1)?.id ?? null, paint: null });
+    },
+    setRegion: (patch) =>
+      set((s) => {
+        const region = { ...s.region, ...patch };
+        return { region: { ...region, size: Math.min(REGION_BRUSH_MAX, Math.max(REGION_BRUSH_MIN, region.size)) } };
+      }),
 
     addHeal: (heal) => change((e) => ({ ...e, heals: [...e.heals, heal] })),
     clearHeals: () => change((e) => ({ ...e, heals: [] })),
@@ -207,7 +266,15 @@ export const useStore = create<State & Actions>((set, get) => {
       const ids = selected.filter((id) => id !== currentId);
       set({
         photos: photos.map((p) =>
-          ids.includes(p.id) ? commit(p, { ...source.edit, crop: p.edit.crop, heals: p.edit.heals }) : p,
+          ids.includes(p.id)
+            ? commit(p, {
+                ...source.edit,
+                crop: p.edit.crop,
+                heals: p.edit.heals,
+                people: p.edit.people, // other people, or the same ones in other places
+                regions: shareRegions(source.edit.regions, p.edit.regions),
+              })
+            : p,
         ),
       });
       return ids;
@@ -244,5 +311,31 @@ export const useStore = create<State & Actions>((set, get) => {
   };
 });
 
+// An area or a person belongs to one photo, so another photo starts with neither picked.
+useStore.subscribe((s, before) => {
+  if (s.currentId === before.currentId) return;
+  useStore.setState({ who: null, region: { ...s.region, id: null, paint: null } });
+});
+
 export const currentPhoto = (s: State) => s.photos.find((p) => p.id === s.currentId);
 export const useEdit = () => useStore((s) => currentPhoto(s)?.edit ?? DEFAULT_EDIT);
+
+const NOBODY: NonNullable<AnalysisStatus['people']> = [];
+const peopleOf = (s: State) => (s.currentId && s.analysis[s.currentId]?.people) || NOBODY;
+export const usePeople = () => useStore(peopleOf);
+export const pickedPerson = (s: State): Person | undefined => (s.who === null ? undefined : peopleOf(s)[s.who]);
+
+/** A setting as its slider shows it: that of the person picked, for what people can differ in. */
+export function paramOf(s: State, key: ParamKey): number {
+  const edit = currentPhoto(s)?.edit;
+  if (!edit) return PARAMS[key].def;
+  const person = PORTRAIT_GROUPS.includes(PARAMS[key].group) ? pickedPerson(s) : undefined;
+  return (person && settingsOf(edit, person)?.params[key]) ?? edit.params[key];
+}
+
+/** Portrait settings and makeup of the person picked, or of everybody. */
+export function usePortrait() {
+  const edit = useEdit();
+  const person = useStore(pickedPerson);
+  return useMemo(() => settled(edit, person), [edit, person]);
+}

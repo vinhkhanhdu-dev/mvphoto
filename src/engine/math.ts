@@ -1,5 +1,5 @@
 // Pure maths shared by the renderer, the analysis step and the UI. No DOM, no WebGL.
-import { HSL_COLORS, type Crop, type Heal, type Params, type Point } from './edit';
+import { HSL_COLORS, type Crop, type Heal, type Params, type PersonEdit, type Point } from './edit';
 
 export const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 
@@ -113,12 +113,13 @@ export interface Warp {
 
 export const MAX_WARPS = 80;
 
-export function buildWarps(faces: Face[], params: Params): Warp[] {
-  const { faceSlim, jaw, chin, eyeSize, noseSlim, smile } = params;
-  if (![faceSlim, jaw, chin, eyeSize, noseSlim, smile].some(Boolean)) return [];
+/** `people` holds what differs for single faces, in the order of `faces`. */
+export function buildWarps(faces: Face[], params: Params, people: (PersonEdit | undefined)[] = []): Warp[] {
   const warps: Warp[] = [];
 
-  for (const { points: pt, width } of faces) {
+  for (const [i, { points: pt, width }] of faces.entries()) {
+    const { faceSlim, jaw, chin, eyeSize, noseSlim, smile } = { ...params, ...people[i]?.params };
+    if (![faceSlim, jaw, chin, eyeSize, noseSlim, smile].some(Boolean)) continue;
     const rx = (pt[454][0] - pt[234][0]) / width;
     const ry = (pt[454][1] - pt[234][1]) / width;
     const [dx, dy] = [-ry, rx]; // face-down axis

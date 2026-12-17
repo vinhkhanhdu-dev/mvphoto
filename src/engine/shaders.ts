@@ -2,6 +2,7 @@
 // except the final pass, which flips once for the canvas.
 import { LIP_REACH } from './landmarks';
 import { HEAL_RING, MAX_WARPS } from './math';
+import { MAX_FACES, MAX_REGIONS, STROKE_POINTS } from './regions';
 
 export const VERTEX = `#version 300 es
 out vec2 v_uv;
@@ -17,6 +18,22 @@ in vec2 v_uv;
 out vec4 o;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 float luma(vec3 c) { return dot(c, LUMA); }
+`;
+
+/** Tells whose a place is: that of the nearest face, where a body reaches down further than up. */
+const OWNER = `
+uniform vec3 u_faces[${MAX_FACES}]; // nose.xy and width, in units of the long side
+uniform int u_faceCount, u_who;     // u_who -1: everybody
+float faceDistance(vec2 p, vec3 f) {
+  vec2 d = (p - f.xy) / f.z;
+  return length(vec2(d.x, d.y > 0.0 ? d.y * 0.45 : d.y));
+}
+float owned(vec2 p) {
+  if (u_who < 0) return 1.0;
+  float mine = faceDistance(p, u_faces[u_who]), other = 1e3;
+  for (int i = 0; i < u_faceCount; i++) if (i != u_who) other = min(other, faceDistance(p, u_faces[i]));
+  return smoothstep(-0.06, 0.06, other - mine);
+}
 `;
 
 // Mask textures:
@@ -100,7 +117,8 @@ void main() {
 }`;
 
 /** Frequency separation retouching: fine = pores, mid = blotches, broad = face shading. */
-export const RETOUCH = `${HEAD}
+export const RETOUCH = `${HEAD}${OWNER}
+uniform vec2 u_aspect;
 uniform sampler2D u_img, u_fine, u_mid, u_broad, u_maskA, u_maskB;
 uniform vec2 u_eyeStep;
 uniform float u_smooth, u_texture, u_blemish, u_evenTone, u_shine, u_whiten, u_skinWarm;
@@ -124,6 +142,8 @@ vec3 softLight(vec3 a, vec3 b) {
 }
 
 void main() {
+  float mine = owned(v_uv * u_aspect);
+  if (mine < 0.004) discard;
   vec3 src = texture(u_img, v_uv).rgb;
   vec4 a = texture(u_maskA, v_uv);
   vec4 b = texture(u_maskB, v_uv);
@@ -272,7 +292,64 @@ void main() {
     col = mix(col, clamp(dyed, 0.0, 1.0), smoothstep(0.1, 0.9, c.a) * u_hairColor);
   }
 
-  o = vec4(clamp(col, 0.0, 1.0), 1.0);
+  o = vec4(clamp(col, 0.0, 1.0), mine); // blended over what everybody gets
+}`;
+
+/** The area a region covers before anything is painted on it, in one channel of a mask. */
+export const REGION = `${HEAD}${OWNER}
+uniform sampler2D u_maskA, u_maskB, u_maskC;
+uniform vec2 u_aspect, u_a, u_b;
+uniform float u_angle, u_feather;
+uniform int u_kind; // in the order of REGION_KINDS in edit.ts
+uniform bool u_invert;
+void main() {
+  vec2 p = v_uv * u_aspect;
+  float m = 0.0;
+  if (u_kind == 1) {
+    vec2 way = u_b - u_a;
+    m = 1.0 - smoothstep(0.0, 1.0, dot(p - u_a, way) / max(dot(way, way), 1e-8));
+  } else if (u_kind == 2) {
+    vec2 d = p - u_a;
+    float c = cos(u_angle), s = sin(u_angle);
+    d = vec2(d.x * c + d.y * s, d.y * c - d.x * s) / max(u_b, 1e-4);
+    m = 1.0 - smoothstep(1.0 - clamp(u_feather, 0.02, 1.0), 1.0, length(d));
+  } else if (u_kind > 2) {
+    float person = smoothstep(0.25, 0.95, texture(u_maskB, v_uv).b);
+    float skin = texture(u_maskA, v_uv).r;
+    float hair = smoothstep(0.1, 0.9, texture(u_maskC, v_uv).a);
+    if (u_kind == 3) m = person;
+    if (u_kind == 4) m = 1.0 - person;
+    if (u_kind == 5) m = skin;
+    if (u_kind == 6) m = hair;
+    if (u_kind == 7) {
+      m = person * (1.0 - smoothstep(0.1, 0.7, skin)) * (1.0 - smoothstep(0.1, 0.7, hair));
+      // Eyes, brows and lips are not skin either.
+      for (int i = 0; i < u_faceCount; i++) {
+        vec2 d = (p - u_faces[i].xy) / u_faces[i].z;
+        m *= smoothstep(0.5, 0.62, length(d * vec2(1.0, 0.8)));
+      }
+    }
+    if (u_kind != 4) m *= owned(p);
+  }
+  o = vec4(u_invert ? 1.0 - m : m);
+}`;
+
+/** Part of a brush stroke. Drawn with MAX or MIN blending, so it never adds up with itself. */
+export const STROKE = `${HEAD}
+uniform vec2 u_aspect;
+uniform vec2 u_points[${STROKE_POINTS}];
+uniform int u_count;
+uniform float u_radius, u_inner; // u_inner: share of the radius at full strength
+uniform bool u_clear;
+void main() {
+  vec2 p = v_uv * u_aspect;
+  float near = distance(p, u_points[0]);
+  for (int i = 1; i < u_count; i++) {
+    vec2 a = u_points[i - 1], way = u_points[i] - a;
+    near = min(near, distance(p, a + way * clamp(dot(p - a, way) / max(dot(way, way), 1e-12), 0.0, 1.0)));
+  }
+  float m = 1.0 - smoothstep(u_inner, 1.0, near / u_radius);
+  o = vec4(u_clear ? 1.0 - m : m);
 }`;
 
 /** Moves pixels around faces. Coordinates are in units of the long side. */
@@ -308,6 +385,11 @@ uniform vec3 u_bgColor;
 uniform vec2 u_bgCover;
 uniform float u_look;         // 0 off .. 1 the reference photo's colours in full
 uniform vec3 u_lookFrom, u_lookScale, u_lookTo;   // luma, blue - luma, red - luma
+uniform bool u_regional;
+uniform sampler2D u_regionA, u_regionB; // one area per channel
+uniform vec3 u_localA[${MAX_REGIONS}], u_localB[${MAX_REGIONS}], u_localC[${MAX_REGIONS}];
+// What the areas here add, in the order of LOCAL_KEYS in edit.ts.
+vec3 g_a = vec3(0.0), g_b = vec3(0.0), g_c = vec3(0.0);
 const float HUES[9] = float[9](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 280.0, 320.0, 360.0);
 
 vec3 rgb2hsv(vec3 c) {
@@ -332,26 +414,45 @@ vec3 cloneLook(vec3 c) {
   return mix(c, clamp(m, 0.0, 1.0), u_look);
 }
 
-vec3 expose(vec3 c) {
+vec3 light(vec3 c, float ev, float temp, float tint) {
   vec3 lin = pow(max(c, 0.0), vec3(2.2));
-  lin *= vec3(1.0 + 0.35 * u_temp + 0.1 * u_tint, 1.0 - 0.18 * u_tint, 1.0 - 0.4 * u_temp + 0.1 * u_tint);
-  float g = exp2(u_exposure * 2.5);
+  lin *= vec3(1.0 + 0.35 * temp + 0.1 * tint, 1.0 - 0.18 * tint, 1.0 - 0.4 * temp + 0.1 * tint);
+  float g = exp2(ev * 2.5);
   // Brightening rolls off towards white instead of clipping; g = 1 is the identity.
   lin = g > 1.0 ? lin * g * (1.0 + lin / g) / (1.0 + lin * g) : lin * g;
   return pow(max(lin, 0.0), vec3(1.0 / 2.2));
 }
+vec3 expose(vec3 c) { return light(c, u_exposure + g_a.x, u_temp + g_b.y, u_tint + g_b.z); }
+
+// A new background does not go through the photo's settings, only through those of the areas on it.
+vec3 scenery(vec3 c) {
+  if (!u_regional) return c;
+  c = light(c, g_a.x, g_b.y, g_b.z);
+  return clamp(mix(vec3(luma(c)), c, max(1.0 + g_c.x, 0.0)), 0.0, 1.0);
+}
 
 void main() {
+  if (u_regional) {
+    vec4 a = texture(u_regionA, v_uv), b = texture(u_regionB, v_uv);
+    for (int i = 0; i < ${MAX_REGIONS}; i++) {
+      float w = i < 4 ? a[i] : b[i - 4];
+      g_a += w * u_localA[i];
+      g_b += w * u_localB[i];
+      g_c += w * u_localC[i];
+    }
+  }
+  float contrast = clamp(u_contrast + g_a.y, -1.0, 1.0);
+  float sharpen = u_sharpen + g_c.z;
   float person = smoothstep(0.25, 0.95, texture(u_maskB, v_uv).b);
   vec3 c = texture(u_img, v_uv).rgb;
 
-  if (u_sharpen > 0.0) {
+  if (sharpen > 0.0) {
     vec3 n = texture(u_img, v_uv + vec2(u_sharpStep.x, 0.0)).rgb
            + texture(u_img, v_uv - vec2(u_sharpStep.x, 0.0)).rgb
            + texture(u_img, v_uv + vec2(0.0, u_sharpStep.y)).rgb
            + texture(u_img, v_uv - vec2(0.0, u_sharpStep.y)).rgb;
     float d = luma(c - n * 0.25);
-    c += clamp(d * 2.2 * u_sharpen, -0.12, 0.12);
+    c += clamp(d * 2.2 * sharpen, -0.12, 0.12);
   }
   if (u_bgMode > 0) {
     // Edge pixels are a blend of person and old background; solve for the person's own colour.
@@ -364,11 +465,11 @@ void main() {
   float local = luma(expose(cloneLook(texture(u_local, v_uv).rgb)));
 
   float l = max(luma(c), 1e-4);
-  c += (l - local) * u_clarity * 0.7 * (1.0 - pow(abs(l * 2.0 - 1.0), 3.0));
+  c += (l - local) * (u_clarity + g_c.y) * 0.7 * (1.0 - pow(abs(l * 2.0 - 1.0), 3.0));
 
   l = clamp(luma(c), 1e-4, 1.0);
-  float target = pow(l, exp2(-u_shadows * 0.9 * (1.0 - smoothstep(0.0, 0.6, local))));
-  target = 1.0 - pow(max(1.0 - target, 0.0), exp2(u_highlights * 0.9 * smoothstep(0.35, 1.0, local)));
+  float target = pow(l, exp2(-(u_shadows + g_b.x) * 0.9 * (1.0 - smoothstep(0.0, 0.6, local))));
+  target = 1.0 - pow(max(1.0 - target, 0.0), exp2((u_highlights + g_a.z) * 0.9 * smoothstep(0.35, 1.0, local)));
   c *= target / l;
 
   float black = -u_blacks * 0.14;
@@ -376,7 +477,7 @@ void main() {
   c = clamp((c - black) / (white - black), 0.0, 1.0);
 
   vec3 s = c * c * (3.0 - 2.0 * c);
-  c = u_contrast > 0.0 ? mix(c, s, u_contrast) : mix(c, vec3(0.45), -u_contrast * 0.5);
+  c = contrast > 0.0 ? mix(c, s, contrast) : mix(c, vec3(0.45), -contrast * 0.5);
 
   c = vec3(texture(u_curve, vec2(c.r * 0.99609 + 0.00195, 0.5)).r,
            texture(u_curve, vec2(c.g * 0.99609 + 0.00195, 0.5)).r,
@@ -401,7 +502,7 @@ void main() {
 
   l = luma(c);
   float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-  c = mix(vec3(l), c, max(1.0 + u_saturation + u_vibrance * (1.0 - smoothstep(0.0, 0.7, sat)) * 0.8, 0.0));
+  c = mix(vec3(l), c, max(1.0 + u_saturation + g_c.x + u_vibrance * (1.0 - smoothstep(0.0, 0.7, sat)) * 0.8, 0.0));
 
   vec3 sh = hsv2rgb(vec3(u_shadowHue, 1.0, 1.0));
   vec3 hi = hsv2rgb(vec3(u_highHue, 1.0, 1.0));
@@ -411,8 +512,8 @@ void main() {
   c = clamp(c, 0.0, 1.0);
 
   float alpha = 1.0;
-  if (u_bgMode == 2) c = mix(u_bgColor, c, person);
-  if (u_bgMode == 3) c = mix(texture(u_bgImage, (v_uv - 0.5) * u_bgCover + 0.5).rgb, c, person);
+  if (u_bgMode == 2) c = mix(scenery(u_bgColor), c, person);
+  if (u_bgMode == 3) c = mix(scenery(texture(u_bgImage, (v_uv - 0.5) * u_bgCover + 0.5).rgb), c, person);
   if (u_bgMode == 4) alpha = person;
   o = vec4(c, alpha);
 }`;
@@ -423,6 +524,8 @@ uniform sampler2D u_img, u_src;
 uniform mat3 u_matrix;
 uniform vec2 u_grainSize;
 uniform float u_vignette, u_grain, u_split;
+uniform sampler2D u_area;      // shown in red over the photo while it is being chosen
+uniform vec4 u_areaChannel;
 float hash(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
   q += dot(q, q.yzx + 33.33);
@@ -450,5 +553,7 @@ void main() {
     float g = noise(uv * u_grainSize) + noise(uv * u_grainSize * 2.1 + 17.0) - 1.0;
     c.rgb += g * u_grain * 0.16 * (1.0 - 0.6 * abs(luma(c.rgb) * 2.0 - 1.0));
   }
+  float area = dot(texture(u_area, src), u_areaChannel) * 0.55;
+  c = vec4(mix(c.rgb, vec3(1.0, 0.16, 0.3), area), max(c.a, area));
   o = clamp(c, 0.0, 1.0);
 }`;

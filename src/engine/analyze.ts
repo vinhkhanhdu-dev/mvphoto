@@ -11,7 +11,7 @@ import {
   type Plane,
 } from './math';
 import type { Point } from './edit';
-import { BROWS, CHEEKS, EYES, IRISES, LIDS, LIPS, LIP_REACH, MOUTH, UNDER_EYES } from './landmarks';
+import { BROWS, CHEEKS, EYES, IRISES, LIDS, LIPS, LIP_REACH, MOUTH, OVAL, UNDER_EYES } from './landmarks';
 
 export interface Analysis {
   faces: Face[];
@@ -214,7 +214,8 @@ export async function analyze(bitmap: ImageBitmap, base: string, onProgress: OnP
     2e-3,
   );
 
-  const faces = detectFaces(face, bitmap, faceSkin);
+  // From left to right, the order people are listed in.
+  const faces = detectFaces(face, bitmap, faceSkin).sort((p, q) => p.points[1][0] - q.points[1][0]);
   const widths = faces.map((f) => f.width).sort((a, b) => a - b);
   const faceWidth = widths.length ? widths[Math.floor(widths.length / 2)] : NO_FACE_WIDTH;
 
@@ -244,6 +245,18 @@ export async function analyze(bitmap: ImageBitmap, base: string, onProgress: OnP
     if (pen.lineWidth > 0.5) pen.stroke();
   };
 
+  // The segmentation sometimes takes part of a forehead for background; a face never is.
+  const ovals = paint(0.03, 0, (f) => {
+    const [nose, top] = [f.points[1], f.points[10]];
+    const up = [top[0] - nose[0], top[1] - nose[1]];
+    const tall = up[0] ** 2 + up[1] ** 2;
+    // The face mesh stops short of the hairline, so its top is drawn out to there.
+    const points = f.points.map(([x, y]): Point => {
+      const k = 0.4 * clamp(((x - nose[0]) * up[0] + (y - nose[1]) * up[1]) / tall) ** 2;
+      return [x + up[0] * k, y + up[1] * k];
+    });
+    polygon({ ...f, points }, OVAL);
+  });
   const eyes = paint(0.02, 0, (f) => EYES.forEach((loop) => polygon(f, loop)));
   const keepOut = paint(0.03, 0.02, (f) =>
     [...EYES, ...BROWS, LIPS].forEach((loop) => polygon(f, loop)),
@@ -319,7 +332,7 @@ export async function analyze(bitmap: ImageBitmap, base: string, onProgress: OnP
     maskA[i * 4 + 3] = eyes.data[i] * 255;
     maskB[i * 4] = lips.data[i] * (1 - mouth.data[i]) * 255;
     maskB[i * 4 + 1] = cheeks.data[i] * 255;
-    maskB[i * 4 + 2] = person.data[i] * 255;
+    maskB[i * 4 + 2] = Math.max(person.data[i], ovals.data[i]) * 255;
     maskB[i * 4 + 3] = lipDepth.data[i] * 255;
   }
   return { faces, faceWidth, w, h, maskA, maskB, maskC };

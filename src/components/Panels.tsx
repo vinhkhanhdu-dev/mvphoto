@@ -23,6 +23,7 @@ import {
   Bandage,
   SlidersHorizontal,
   Sparkles,
+  SquareDashed,
   Spline,
   Sun,
   SwatchBook,
@@ -35,6 +36,7 @@ import {
   DEFAULT_EDIT,
   HSL_COLORS,
   LINEAR_CURVE,
+  PORTRAIT_GROUPS,
   keysOf,
   resetGroups,
   type BackgroundMode,
@@ -43,13 +45,15 @@ import {
 } from '../engine/edit';
 import { centredCrop } from '../engine/math';
 import { addBackgroundImage, autoToneFor, cloneLook, getAnalysis } from '../media';
-import { BRUSH_MAX, BRUSH_MIN, currentPhoto, useEdit, useStore, type Tab } from '../store';
+import { releasePerson, settingsOf } from '../engine/regions';
+import { BRUSH_MAX, BRUSH_MIN, currentPhoto, pickedPerson, useEdit, useStore, type Tab } from '../store';
 import { useMobile } from '../useMobile';
 import { Choice, CurveEditor, ParamSlider, Section, SectionTabs, Slider, type SectionIcon } from './controls';
 import { Shutter } from './Loading';
 import { MakeupSections } from './Makeup';
 import { ParamTiles } from './ParamTiles';
 import { Presets } from './Presets';
+import { PersonPicker, RegionPanel } from './Regions';
 import { AnalysisPanel, ScopeDock } from './Scopes';
 
 const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
@@ -58,6 +62,7 @@ const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: 'heal', label: 'Xóa mụn', icon: Bandage },
   { id: 'makeup', label: 'Trang điểm', icon: Sparkles },
   { id: 'color', label: 'Màu', icon: SlidersHorizontal },
+  { id: 'region', label: 'Vùng', icon: SquareDashed },
   { id: 'background', label: 'Nền', icon: Layers },
   { id: 'crop', label: 'Cắt', icon: CropIcon },
   { id: 'analysis', label: 'Phân tích', icon: Activity },
@@ -110,6 +115,7 @@ export const Panels = memo(function Panels() {
           {shown === 'portrait' && <PortraitPanel />}
           {shown === 'makeup' && <MakeupPanel />}
           {shown === 'color' && <ColorPanel />}
+          {shown === 'region' && <RegionPanel />}
           {shown === 'background' && <BackgroundPanel />}
           {shown === 'crop' && <CropPanel />}
           {shown === 'analysis' && <AnalysisPanel />}
@@ -128,15 +134,23 @@ export const Panels = memo(function Panels() {
 });
 
 function ResetButton({ groups, label }: { groups: ParamGroup[]; label: string }) {
-  const params = useEdit().params;
+  const edit = useEdit();
   const change = useStore((s) => s.change);
-  const dirty = keysOf(...groups).some((k) => params[k] !== DEFAULT_EDIT.params[k]);
+  const picked = useStore(pickedPerson);
+  const person = groups.every((g) => PORTRAIT_GROUPS.includes(g)) ? picked : undefined;
+  const keys = keysOf(...groups);
+  const own = person && settingsOf(edit, person)?.params;
+  const dirty = person
+    ? keys.some((k) => own?.[k] !== undefined)
+    : keys.some((k) => edit.params[k] !== DEFAULT_EDIT.params[k]);
   if (!dirty) return null;
   return (
     <button
       className="link"
       aria-label={`Đặt lại ${label}`}
-      onClick={() => change((e) => ({ ...e, params: resetGroups(e.params, groups) }))}
+      onClick={() =>
+        change((e) => (person ? releasePerson(e, person, keys) : { ...e, params: resetGroups(e.params, groups) }))
+      }
     >
       Đặt lại
     </button>
@@ -225,6 +239,7 @@ function PortraitPanel() {
   return (
     <>
       <AnalysisNote needsFace />
+      <PersonPicker />
       <Group title="Da" icon={Feather} group="skin" />
       <Group title="Mắt và răng" icon={Eye} group="features" disabled={noFace} />
       <Group title="Dáng mặt" icon={ScanFace} group="shape" disabled={noFace} />
@@ -237,6 +252,7 @@ function MakeupPanel() {
   return (
     <>
       <AnalysisNote needsFace />
+      <PersonPicker />
       <MakeupSections noFace={status?.state === 'done' && !status.faces} />
     </>
   );

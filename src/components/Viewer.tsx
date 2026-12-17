@@ -1,12 +1,14 @@
 import { memo, useEffect, useRef, useState, type PointerEvent } from 'react';
-import { needsAnalysis, type Crop, type Edit, type Point } from '../engine/edit';
+import { needsAnalysis, type Crop, type Edit, type Point, type Stroke } from '../engine/edit';
 import { clamp, orientedSize, outputSize } from '../engine/math';
+import { frameSpan, isPlain } from '../engine/regions';
 import { Renderer } from '../engine/renderer';
 import { getAnalysis, getBackground, getPreview, planHeal, updateThumb } from '../media';
 import { publishFrame, useScopes } from '../scopeStore';
 import { currentPhoto, useStore } from '../store';
 import { useMobile } from '../useMobile';
 import { FaceSearch, Ghost, SearchNote, Shutter } from './Loading';
+import { FaceMarks, RegionHandles } from './StageTools';
 
 const FULL_FRAME = { x: 0, y: 0, w: 1, h: 1 };
 const SCOPE_MS = 90;
@@ -100,13 +102,22 @@ export const Viewer = memo(function Viewer() {
 
   const edit = photo?.edit;
   const ready = !!photo && loadedId === photo.id;
+  // The area being worked on, with the stroke being painted on it.
+  const area = useStore((s) => s.region);
+  const region = tab === 'region' && !showOriginal ? edit?.regions.find((r) => r.id === area.id) : undefined;
+  const [live, setLive] = useState<Stroke | null>(null);
   const shown: Edit | undefined =
-    edit && cropping ? { ...edit, crop: { ...edit.crop, ...FULL_FRAME } } : edit;
+    edit && cropping
+      ? { ...edit, crop: { ...edit.crop, ...FULL_FRAME } }
+      : edit && region && live
+        ? { ...edit, regions: edit.regions.map((r) => (r === region ? { ...r, strokes: [...r.strokes, live] } : r)) }
+        : edit;
+  const marked = region && (area.peek || live || isPlain(region)) ? region.id : null;
 
-  const draw = (e: Edit, amount: number) => {
+  const draw = (e: Edit, amount: number, mark: string | null = null) => {
     try {
       renderer.current?.setBackground(getBackground(e));
-      renderer.current?.render(e, amount);
+      renderer.current?.render(e, amount, mark);
       return true;
     } catch (error) {
       setFault(error instanceof Error ? error.message : String(error));
@@ -114,6 +125,8 @@ export const Viewer = memo(function Viewer() {
     }
   };
   const amount = showOriginal ? 1 : compare && !cropping ? split : 0;
+  const latest = useRef({ shown, amount, marked });
+  latest.current = { shown, amount, marked };
 
   // Reading pixels back stalls the GPU, so the charts follow a drag at a lower rate.
   const scopes = useRef({ time: 0, timer: 0, original: '', cost: 0 });
@@ -149,10 +162,10 @@ export const Viewer = memo(function Viewer() {
   useEffect(() => {
     if (!ready || !shown) return;
     const frame = requestAnimationFrame(() => {
-      if (draw(shown, amount) && watched) measure(shown);
+      if (draw(shown, amount, marked) && watched) measure(shown);
     });
     return () => cancelAnimationFrame(frame);
-  }, [ready, edit, cropping, amount, revision, watched]);
+  }, [ready, edit, live, marked, cropping, amount, revision, watched]);
 
   useEffect(() => {
     if (!ready || !photo || !photo.past.length) return;
@@ -160,7 +173,8 @@ export const Viewer = memo(function Viewer() {
     const timer = setTimeout(() => {
       if (!draw(photo.edit, 0)) return;
       void updateThumb(photo.id, canvas.current!).catch(console.error);
-      if (cropping || amount) draw(shown!, amount);
+      const now = latest.current;
+      if (now.shown && (now.shown !== photo.edit || now.amount || now.marked)) draw(now.shown, now.amount, now.marked);
     }, 800);
     return () => clearTimeout(timer);
   }, [ready, edit, status]);
@@ -228,7 +242,9 @@ export const Viewer = memo(function Viewer() {
   // ------------------------------------------------------------ healing brush
 
   const brush = useStore((s) => s.brush);
-  const brushing = brush.on && tab === 'heal' && ready && !showOriginal;
+  const painting = !!region && !!area.paint && ready;
+  const brushing = (brush.on && tab === 'heal' && ready && !showOriginal) || painting;
+  const brushSize = painting ? area.size : brush.size;
   const ring = useRef<HTMLDivElement>(null);
   /** The stroke being painted, in 0..1 of the frame. */
   const stroke = useRef<Point[] | null>(null);
@@ -246,6 +262,19 @@ export const Viewer = memo(function Viewer() {
   const dropStroke = () => {
     stroke.current = null;
     setTrail([]);
+    setLive(null);
+  };
+  /** The brush's radius in the photo. */
+  const reach = photo && edit ? (brushSize / 2 / width) * frameSpan(photo.width, photo.height, edit.crop) : 0;
+  const paint = ([u, v]: Point) => {
+    const at = renderer.current?.locate(edit!, u, v);
+    if (!at) return;
+    setLive((old) => {
+      if (!old) return { r: reach, erase: area.paint === 'erase', points: [at] };
+      const last = old.points[old.points.length - 1];
+      // Closer points would not show, only make the photo larger to store.
+      return Math.hypot(at[0] - last[0], at[1] - last[1]) < reach * 0.12 ? old : { ...old, points: [...old.points, at] };
+    });
   };
   const finishStroke = async () => {
     const points = stroke.current;
@@ -253,12 +282,8 @@ export const Viewer = memo(function Viewer() {
     stroke.current = null;
     if (!points || !gl || !photo || !edit) return setTrail([]);
     const path = points.map(([u, v]) => gl.locate(edit, u, v)!);
-    // How far one frame width is in the photo, without the local effect of face shaping.
-    const plain = { ...edit, params: { ...edit.params, faceSlim: 0, jaw: 0, chin: 0, eyeSize: 0, noseSlim: 0, smile: 0 } };
-    const [a, b] = [gl.locate(plain, 0, 0)!, gl.locate(plain, 1, 0)!];
-    const radius = (brush.size / 2 / width) * Math.hypot(b[0] - a[0], b[1] - a[1]);
     try {
-      const heal = await planHeal(photo, path, radius);
+      const heal = await planHeal(photo, path, reach);
       const state = useStore.getState();
       if (state.currentId !== photo.id) return;
       if (heal) state.addHeal(heal);
@@ -288,18 +313,23 @@ export const Viewer = memo(function Viewer() {
         const [u, v] = framePoint(e);
         if (u < 0 || v < 0 || u > 1 || v > 1) return;
         stroke.current = [[u, v]];
-        setTrail(stroke.current);
+        if (painting) paint([u, v]);
+        else setTrail(stroke.current);
       }}
       onPointerMove={(e) => {
         if (brushing) moveRing(e);
         if (!stroke.current) return panMove(e);
         touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
         stroke.current = [...stroke.current, framePoint(e)];
-        setTrail(stroke.current);
+        if (painting) paint(framePoint(e));
+        else setTrail(stroke.current);
       }}
       onPointerUp={(e) => {
         release(e);
-        if (stroke.current) void finishStroke();
+        if (!stroke.current) return;
+        if (!painting) return void finishStroke();
+        if (live) useStore.getState().addStroke(region.id, live);
+        dropStroke();
       }}
       onPointerCancel={(e) => {
         release(e);
@@ -322,15 +352,19 @@ export const Viewer = memo(function Viewer() {
           <svg className="trail" viewBox={`0 0 ${width} ${height}`} aria-hidden>
             <polyline
               points={[...trail, trail[trail.length - 1]].map(([u, v]) => `${u * width},${v * height}`).join(' ')}
-              strokeWidth={brush.size}
+              strokeWidth={brushSize}
             />
           </svg>
+        )}
+        {ready && photo && region && !painting && <RegionHandles photo={photo} region={region} width={width} height={height} />}
+        {ready && photo && (tab === 'portrait' || tab === 'makeup') && !showOriginal && (
+          <FaceMarks photo={photo} width={width} height={height} />
         )}
         {cropping && photo && edit && (
           <CropOverlay crop={edit.crop} size={orientedSize(photo.width, photo.height, edit.crop)} />
         )}
       </div>
-      {brushing && <div ref={ring} className="brush-ring" style={{ width: brush.size, height: brush.size }} aria-hidden />}
+      {brushing && <div ref={ring} className="brush-ring" style={{ width: brushSize, height: brushSize }} aria-hidden />}
       {photo && !ready && !fault && (
         <p className="stage-note load-note" role="status">
           <Shutter /> Đang mở ảnh

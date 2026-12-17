@@ -7,6 +7,7 @@ import type { Analysis } from './engine/analyze';
 import { analyzePhoto } from './engine/analyzer';
 import { DEFAULT_EDIT, needsAnalysis, type Edit, type Heal, type Look, type Point } from './engine/edit';
 import { autoTone, colorStats, findHealSource, matchColors, strokeDabs } from './engine/math';
+import { MAX_FACES, personOf, type Person } from './engine/regions';
 import { measure } from './engine/scopes';
 import { addExport } from './library';
 import { Renderer, type DeepImage } from './engine/renderer';
@@ -95,7 +96,15 @@ export function getAnalysis(photo: Photo): Promise<Analysis> {
     const job = queue.then(async () => analyzePhoto((await getPreview(photo)).bitmap, tell));
     queue = job.catch(() => {});
     job.then(
-      (a) => setAnalysis(photo.id, { state: 'done', faces: a.faces.length }),
+      async (a) => {
+        const people = a.faces.length > 1 ? a.faces.slice(0, MAX_FACES).map(personOf) : [];
+        const bitmap = people.length ? await getPreview(photo).then((p) => p.bitmap, () => null) : null;
+        setAnalysis(photo.id, {
+          state: 'done',
+          faces: a.faces.length,
+          people: people.map((p) => ({ ...p, face: bitmap ? facePicture(bitmap, p) : '' })),
+        });
+      },
       (e: unknown) => {
         console.error(e);
         setAnalysis(photo.id, { state: 'error', faces: 0, message: String(e) });
@@ -103,6 +112,19 @@ export function getAnalysis(photo: Photo): Promise<Analysis> {
     );
     return job;
   });
+}
+
+const FACE_SIZE = 72;
+/** A small picture of one face, to pick somebody by. */
+function facePicture(bitmap: ImageBitmap, { at, width }: Person): string {
+  const long = Math.max(bitmap.width, bitmap.height);
+  const side = width * long * 1.6;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = FACE_SIZE;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bitmap, at[0] * long - side / 2, at[1] * long - side * 0.55, side, side, 0, 0, FACE_SIZE, FACE_SIZE);
+  return canvas.toDataURL('image/jpeg', 0.85);
 }
 
 /** Analyses a picture that is not in the library. */

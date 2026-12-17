@@ -53,7 +53,7 @@ export const Filmstrip = memo(function Filmstrip() {
         <button className="icon strip-fold" aria-expanded aria-label="Thu gọn dải ảnh" title="Thu gọn dải ảnh" onClick={() => fold(false)}>
           <ChevronDown size={17} />
         </button>
-        <button disabled={!others} onClick={sync} title="Chép mọi chỉnh sửa của ảnh đang mở, trừ khung cắt và vết xóa bằng cọ">
+        <button disabled={!others} onClick={sync} title="Chép mọi chỉnh sửa của ảnh đang mở, trừ khung cắt, vết xóa bằng cọ, vùng vẽ tay và mức riêng từng người">
           <CopyCheck size={15} aria-hidden />
           {others ? (mobile ? `Áp dụng cho ${others} ảnh` : `Áp dụng cho ${others} ảnh đã chọn`) : 'Chọn ảnh để áp dụng hàng loạt'}
         </button>

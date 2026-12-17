@@ -3,14 +3,19 @@ import {
   BROW_STYLES,
   LENS_STYLES,
   LIP_STYLES,
+  REGION_KINDS,
   RETOUCH_GROUPS,
   keysOf,
   type BrowStyle,
   type Edit,
   type Heal,
+  type Makeup,
   type ParamKey,
   type Params,
+  type PersonEdit,
   type Point,
+  type Region,
+  type Stroke,
 } from './edit';
 import {
   HEAL_RING,
@@ -24,8 +29,21 @@ import {
   rimWeights,
   warpPoint,
 } from './math';
+import {
+  MAX_FACES,
+  MAX_REGIONS,
+  STROKE_POINTS,
+  isAuto,
+  isPlain,
+  personIndex,
+  personOf,
+  regionUniforms,
+  settingsOf,
+  strokeRuns,
+  strokesToAdd,
+} from './regions';
 import { drawShapes } from './shapes';
-import { BLUR, COLOR, FINAL, HEAL, HEAL_RIM, RETOUCH, VERTEX, WARP } from './shaders';
+import { BLUR, COLOR, FINAL, HEAL, HEAL_RIM, REGION, RETOUCH, STROKE, VERTEX, WARP } from './shaders';
 
 interface Texture {
   tex: WebGLTexture;
@@ -55,6 +73,8 @@ const HALF_FLOAT_MAX_PIXELS = 14e6;
 const RETOUCH_KEYS = keysOf(...RETOUCH_GROUPS).filter((k) => k !== 'texture');
 /** Long side of the drawn eyebrows: finer than the masks, since single hairs show. */
 const SHAPES_SIZE = 2048;
+/** Long side of the masks of areas. Their edges are soft, and the AI's own masks are smaller still. */
+const REGION_SIZE = 1536;
 const CHANNEL = { skin: [1, 0, 0, 0], person: [0, 0, 1, 0], none: [0, 0, 0, 0] };
 
 class Program {
@@ -152,7 +172,7 @@ const hexToRgb = (hex: string) =>
 export class Renderer {
   readonly maxSize: number;
   private gl: WebGL2RenderingContext;
-  private programs: Record<'blur' | 'rim' | 'heal' | 'retouch' | 'warp' | 'color' | 'final', Program>;
+  private programs: Record<'blur' | 'rim' | 'heal' | 'retouch' | 'region' | 'stroke' | 'warp' | 'color' | 'final', Program>;
   private targets = new Map<string, Target>();
   private blank: Texture;
   private curve: Texture;
@@ -161,10 +181,18 @@ export class Renderer {
   private maskA: Texture | null = null;
   private maskB: Texture | null = null;
   private maskC: Texture | null = null;
-  /** What `drawShapes` made, for one style of eyebrow. */
-  private shapes: { texture: Texture; style: BrowStyle } | null = null;
-  /** Which version of the photo the skin under the eyebrows was worked out for. */
-  private bareKey = '';
+  /** What `drawShapes` made for each style of eyebrow in use. */
+  private shapes = new Map<BrowStyle, Texture>();
+  /** Which version of the photo the skin under the eyebrows of a style was worked out for. */
+  private bare = new Map<BrowStyle, number>();
+  /** What each area's channel of the masks holds; `version` changes with their contents. */
+  private areas: { slots: { base: string; strokes: Stroke[] }[]; version: number; warped: string } = {
+    slots: [],
+    version: 0,
+    warped: '',
+  };
+  /** The masks for the frame last drawn, with the faces reshaped. None when no area is in use. */
+  private areaMasks: Texture[] = [];
   private background: { texture: Texture; bitmap: ImageBitmap } | null = null;
   private analysis: Analysis | null = null;
   private halfFloat: boolean;
@@ -194,6 +222,8 @@ export class Renderer {
       rim: new Program(gl, HEAL_RIM),
       heal: new Program(gl, HEAL),
       retouch: new Program(gl, RETOUCH),
+      region: new Program(gl, REGION),
+      stroke: new Program(gl, STROKE),
       warp: new Program(gl, WARP),
       color: new Program(gl, COLOR),
       final: new Program(gl, FINAL),
@@ -227,9 +257,11 @@ export class Renderer {
     for (const mask of [this.maskA, this.maskB, this.maskC]) {
       if (mask) this.gl.deleteTexture(mask.tex);
     }
-    if (this.shapes) this.gl.deleteTexture(this.shapes.texture.tex);
-    this.shapes = null;
-    this.bareKey = '';
+    for (const shapes of this.shapes.values()) this.gl.deleteTexture(shapes.tex);
+    this.shapes.clear();
+    this.bare.clear();
+    this.areas.slots = [];
+    this.areaMasks = [];
     this.analysis = analysis;
     this.maskA = analysis && this.dataTexture(analysis.w, analysis.h, analysis.maskA);
     this.maskB = analysis && this.dataTexture(analysis.w, analysis.h, analysis.maskB);
@@ -249,8 +281,11 @@ export class Renderer {
     this.background = { texture, bitmap };
   }
 
-  /** `split` is the share of the width, from the left, that shows the original. */
-  render(edit: Edit, split = 0) {
+  /**
+   * `split` is the share of the width, from the left, that shows the original. `area` is the id
+   * of a region to show in red.
+   */
+  render(edit: Edit, split = 0, area: string | null = null) {
     const src = this.source;
     if (!src) return;
     const { gl } = this;
@@ -263,11 +298,10 @@ export class Renderer {
     const long = Math.max(src.w, src.h);
     const aspect = [src.w / long, src.h / long];
     const retouched = this.retouch(this.heal(src, edit.heals), edit, aspect);
-    const { image, mask } = this.warp(retouched, edit.params, aspect);
-    const graded = this.grade(image, mask, edit, aspect);
-
-    this.graded = graded;
-    this.finish(null, outW, outH, edit, split);
+    const { image, mask, reshape } = this.warp(retouched, edit, aspect);
+    this.areaMasks = this.drawAreas(edit.regions, area, aspect, reshape);
+    this.graded = this.grade(image, mask, edit, aspect);
+    this.finish(null, outW, outH, edit, split, area);
     if (gl.isContextLost()) {
       throw new Error('GPU hết bộ nhớ. Hãy tải lại trang hoặc xuất ảnh ở kích thước nhỏ hơn.');
     }
@@ -291,10 +325,13 @@ export class Renderer {
     return gl.isContextLost() ? null : { data, w, h };
   }
 
-  private finish(target: Target | null, w: number, h: number, edit: Edit, split: number) {
+  private finish(target: Target | null, w: number, h: number, edit: Edit, split: number, area: string | null = null) {
     const src = this.source!;
     const { params } = edit;
     const [outW, outH] = outputSize(src.w, src.h, edit.crop);
+    const slot = this.areaMasks.length
+      ? edit.regions.slice(0, MAX_REGIONS).findIndex((r) => r.id === area && this.ready(r))
+      : -1;
     const grain = 900 * Math.max(edit.crop.w, edit.crop.h);
     this.programs.final.draw(target, w, h, {
       u_img: this.graded!,
@@ -304,16 +341,18 @@ export class Renderer {
       u_vignette: params.vignette / 100,
       u_grain: params.grain / 100,
       u_split: split,
+      u_area: this.areaMasks[slot >> 2] ?? this.blank,
+      u_areaChannel: [0, 1, 2, 3].map((i) => Number(slot >= 0 && i === slot % 4)),
     });
   }
 
   /** The photo position, in units of its long side, shown at (u, v) of the last kind of render. */
-  locate({ crop, params }: Edit, u: number, v: number): Point | null {
+  locate(edit: Edit, u: number, v: number): Point | null {
     const src = this.source;
     if (!src) return null;
     const long = Math.max(src.w, src.h);
-    const [x, y] = outputToSource(u, v, src.w, src.h, crop);
-    const warps = this.analysis ? buildWarps(this.analysis.faces, params) : [];
+    const [x, y] = outputToSource(u, v, src.w, src.h, edit.crop);
+    const warps = this.analysis ? buildWarps(this.analysis.faces, edit.params, this.peopleOf(edit)) : [];
     return warpPoint([(x * src.w) / long, (y * src.h) / long], warps);
   }
 
@@ -389,9 +428,33 @@ export class Renderer {
     return out;
   }
 
-  private retouch(src: Texture, { params, makeup }: Edit, aspect: number[]): Texture {
-    const { maskA, maskB, maskC } = this;
-    if (!maskA || !maskB || !maskC || !this.analysis || !RETOUCH_KEYS.some((k) => params[k])) {
+  /** Own settings in the order of the faces found. */
+  private peopleOf(edit: Edit): (PersonEdit | undefined)[] {
+    if (!edit.people.length || !this.analysis) return [];
+    return this.analysis.faces.slice(0, MAX_FACES).map((f) => settingsOf(edit, personOf(f)));
+  }
+
+  /** The faces as the shaders want them, to tell whose each place is. */
+  private faceUniforms(who: number) {
+    const faces = (this.analysis?.faces ?? []).slice(0, MAX_FACES);
+    const list = new Float32Array(MAX_FACES * 3);
+    faces.forEach(({ points, width }, i) => list.set([...points[1], width], i * 3));
+    return { u_faces: list, u_faceCount: faces.length, u_who: who };
+  }
+
+  private retouch(src: Texture, edit: Edit, aspect: number[]): Texture {
+    const { gl, maskA, maskB, maskC } = this;
+    const keys = keysOf(...RETOUCH_GROUPS);
+    // Everybody first, then each person who differs from that.
+    const passes: { who: number; params: Params; makeup: Makeup }[] = [
+      { who: -1, params: edit.params, makeup: edit.makeup },
+    ];
+    this.peopleOf(edit).forEach((own, who) => {
+      if (!own || !(keys.some((k) => k in own.params) || Object.keys(own.makeup).length)) return;
+      passes.push({ who, params: { ...edit.params, ...own.params }, makeup: { ...edit.makeup, ...own.makeup } });
+    });
+    const busy = passes.some((p) => RETOUCH_KEYS.some((k) => p.params[k]));
+    if (!maskA || !maskB || !maskC || !this.analysis || !busy) {
       this.keys.retouch = `source|${this.healed.version}`;
       return src;
     }
@@ -412,17 +475,22 @@ export class Renderer {
       this.skinReady = true;
     }
     const out = this.target('retouched', src.w, src.h);
-    const keys = keysOf(...RETOUCH_GROUPS);
-    const styled = makeup.browStyle !== 'natural' && params.brows > 0;
-    const key = [this.healed.version, ...keys.map((k) => params[k]), ...Object.values(makeup)].join();
-    if (key !== this.keys.retouch) {
-      const shapes = this.styled(src, makeup.browStyle);
-      const bareKey = `${makeup.browStyle}|${this.healed.version}`;
-      if (styled && this.bareKey !== bareKey) {
+    const settings = passes.map((p) => [p.who, ...keys.map((k) => p.params[k]), ...Object.values(p.makeup)]);
+    const key = [this.healed.version, ...settings].join();
+    if (key === this.keys.retouch) return out;
+    for (const { who, params, makeup } of passes) {
+      const style = makeup.browStyle;
+      const shapes = this.styled(src, style);
+      if (style !== 'natural' && params.brows > 0 && this.bare.get(style) !== this.healed.version) {
         // Skin from close by runs in from all sides of the old eyebrow.
         const around = { mask: shapes, channel: CHANNEL.person, scale: -1, bias: 1, range: 0 };
-        this.blur('bare', src, size(1000), 0.04 * face, aspect, around);
-        this.bareKey = bareKey;
+        this.blur(`bare-${style}`, src, size(1000), 0.04 * face, aspect, around);
+        this.bare.set(style, this.healed.version);
+      }
+      if (who >= 0) {
+        gl.enable(gl.BLEND);
+        gl.blendEquation(gl.FUNC_ADD);
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
       }
       this.programs.retouch.draw(out, out.w, out.h, {
         u_img: src,
@@ -433,7 +501,9 @@ export class Renderer {
         u_maskB: maskB,
         u_maskC: maskC,
         u_shapes: shapes,
-        u_bare: this.targets.get('bare') ?? this.blank,
+        u_bare: this.targets.get(`bare-${style}`) ?? this.blank,
+        u_aspect: aspect,
+        ...this.faceUniforms(who),
         u_lipStyle: LIP_STYLES.indexOf(makeup.lipStyle),
         u_browStyle: BROW_STYLES.indexOf(makeup.browStyle),
         u_lensStyle: LENS_STYLES.indexOf(makeup.lensStyle),
@@ -446,46 +516,135 @@ export class Renderer {
         u_lensColor: hexToRgb(makeup.lens),
         u_hairTint: hexToRgb(makeup.hair),
       });
-      this.keys.retouch = key;
+      gl.disable(gl.BLEND);
     }
+    this.keys.retouch = key;
     return out;
   }
 
   private styled(src: Texture, style: BrowStyle): Texture {
-    if (this.shapes?.style === style) return this.shapes.texture;
+    const old = this.shapes.get(style);
+    if (old) return old;
     const { gl } = this;
-    if (this.shapes) gl.deleteTexture(this.shapes.texture.tex);
     const k = Math.min(1, SHAPES_SIZE / Math.max(src.w, src.h));
     const [w, h] = [Math.max(1, Math.round(src.w * k)), Math.max(1, Math.round(src.h * k))];
     const picture = drawShapes(this.analysis!.faces, style, w, h);
     const texture = this.texture(w, h);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, picture);
-    this.shapes = { texture, style };
+    this.shapes.set(style, texture);
     return texture;
   }
 
-  private warp(image: Texture, params: Params, aspect: number[]) {
-    const warps = this.analysis ? buildWarps(this.analysis.faces, params) : [];
+  private warp(image: Texture, edit: Edit, aspect: number[]) {
+    const people = this.peopleOf(edit);
+    const warps = this.analysis ? buildWarps(this.analysis.faces, edit.params, people) : [];
     const mask = this.maskB ?? this.blank;
-    const key = `${this.keys.retouch}|${keysOf('shape').map((k) => params[k])}`;
+    const shape = [edit, ...people].map((p) => keysOf('shape').map((k) => p?.params[k])).join('|');
+    const key = `${this.keys.retouch}|${shape}`;
     const fresh = key === this.keys.warp;
     this.keys.warp = key;
-    if (!warps.length) return { image, mask };
+    if (!warps.length) return { image, mask, reshape: null };
 
     const out = this.target('warped', image.w, image.h);
     const outMask = this.target('warpedMask', mask.w, mask.h);
+    const a = new Float32Array(MAX_WARPS * 4);
+    const b = new Float32Array(MAX_WARPS * 2);
+    warps.forEach((w, i) => {
+      a.set([w.x, w.y, w.radius, w.scale], i * 4);
+      b.set([w.dx, w.dy], i * 2);
+    });
+    const shared = { u_aspect: aspect, u_count: warps.length, u_warpA: a, u_warpB: b };
     if (!fresh) {
-      const a = new Float32Array(MAX_WARPS * 4);
-      const b = new Float32Array(MAX_WARPS * 2);
-      warps.forEach((w, i) => {
-        a.set([w.x, w.y, w.radius, w.scale], i * 4);
-        b.set([w.dx, w.dy], i * 2);
-      });
-      const shared = { u_aspect: aspect, u_count: warps.length, u_warpA: a, u_warpB: b };
       this.programs.warp.draw(out, out.w, out.h, { u_img: image, ...shared });
       this.programs.warp.draw(outMask, outMask.w, outMask.h, { u_img: mask, ...shared });
     }
-    return { image: out, mask: outMask };
+    return { image: out, mask: outMask, reshape: { key: shape, shared } };
+  }
+
+  private faceAt = (at: Point) => personIndex(this.analysis?.faces.slice(0, MAX_FACES).map(personOf) ?? [], at);
+
+  /** An area the AI finds is there only once the photo has been analysed. */
+  private ready = (r: Region) => !isAuto(r.kind) || (!!this.maskB && (!r.who || this.faceAt(r.who) >= 0));
+
+  /** Brings the masks of the areas up to date: two textures, with an area in each channel. */
+  private drawAreas(
+    regions: Region[],
+    shown: string | null,
+    aspect: number[],
+    reshape: { key: string; shared: Record<string, UniformValue> } | null,
+  ): Texture[] {
+    const { gl, areas, programs } = this;
+    const src = this.source!;
+    const list = regions.slice(0, MAX_REGIONS);
+    const used = (r: Region) => this.ready(r) && (r.id === shown || (!r.off && !isPlain(r)));
+    if (!list.some(used)) return [];
+    const long = Math.min(REGION_SIZE, Math.max(src.w, src.h));
+    const [w, h] = aspect.map((a) => Math.max(1, Math.round(a * long)));
+    const masks = [0, 1].map((i) => this.target(`areas${i}`, w, h, false));
+
+    list.forEach((region, i) => {
+      if (!used(region)) return;
+      const { kind, invert, feather, a, b, angle, who, strokes } = region;
+      const base = JSON.stringify([kind, invert, feather, a, b, angle, who]);
+      const old = areas.slots[i];
+      let add = old?.base === base ? strokesToAdd(old.strokes, strokes) : null;
+      if (add && !add.length) return;
+      const mask = masks[i >> 2];
+      gl.colorMask(i % 4 === 0, i % 4 === 1, i % 4 === 2, i % 4 === 3);
+      if (!add) {
+        programs.region.draw(mask, w, h, {
+          ...this.faceUniforms(who ? this.faceAt(who) : -1),
+          u_maskA: this.maskA ?? this.blank,
+          u_maskB: this.maskB ?? this.blank,
+          u_maskC: this.maskC ?? this.blank,
+          u_aspect: aspect,
+          u_a: a,
+          u_b: b,
+          u_angle: angle,
+          u_feather: feather / 100,
+          u_kind: REGION_KINDS.indexOf(kind),
+          u_invert: invert,
+        });
+        add = strokes;
+      }
+      gl.enable(gl.BLEND);
+      gl.enable(gl.SCISSOR_TEST);
+      for (const { r, erase, points } of add) {
+        const clear = erase !== invert;
+        gl.blendEquation(clear ? gl.MIN : gl.MAX);
+        for (const run of strokeRuns(points)) {
+          const [xs, ys] = [run.map((p) => p[0]), run.map((p) => p[1])];
+          const [x0, y0] = [Math.min(...xs), Math.min(...ys)].map((v) => Math.floor((v - r) * long) - 1);
+          const [x1, y1] = [Math.max(...xs), Math.max(...ys)].map((v) => Math.ceil((v + r) * long) + 1);
+          gl.scissor(x0, y0, x1 - x0, y1 - y0);
+          const places = new Float32Array(STROKE_POINTS * 2);
+          run.forEach((p, j) => places.set(p, j * 2));
+          programs.stroke.draw(mask, w, h, {
+            u_aspect: aspect,
+            u_points: places,
+            u_count: run.length,
+            u_radius: r,
+            u_inner: Math.max(0, Math.min(1 - feather / 100, 1 - 1.5 / (r * long))),
+            u_clear: clear,
+          });
+        }
+      }
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.BLEND);
+      gl.colorMask(true, true, true, true);
+      areas.slots[i] = { base, strokes };
+      areas.version++;
+    });
+    if (!reshape) return masks;
+
+    // Reshaping a face moves the areas on it along.
+    const key = `${areas.version}|${reshape.key}`;
+    const warped = [0, 1].map((i) => this.target(`areasWarped${i}`, w, h, false));
+    if (areas.warped !== key) {
+      masks.forEach((m, i) => programs.warp.draw(warped[i], w, h, { u_img: m, ...reshape.shared }));
+      areas.warped = key;
+    }
+    return warped;
   }
 
   private grade(image: Texture, mask: Texture, edit: Edit, aspect: number[]): Texture {
@@ -520,6 +679,7 @@ export class Renderer {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
 
     const hsl = hslUniform(params);
+    const [localA, localB, localC] = regionUniforms(edit.regions, this.ready);
     const modes = { none: 0, blur: 1, color: 2, image: this.background ? 3 : 0, transparent: 4 };
     const picture = this.background?.texture ?? this.blank;
     const ratio = image.w / image.h / (picture.w / picture.h);
@@ -533,6 +693,12 @@ export class Renderer {
       u_bgImage: picture,
       u_curve: this.curve,
       u_sharpStep: [px / image.w, px / image.h],
+      u_regional: this.areaMasks.length > 0,
+      u_regionA: this.areaMasks[0] ?? this.blank,
+      u_regionB: this.areaMasks[1] ?? this.blank,
+      u_localA: localA,
+      u_localB: localB,
+      u_localC: localC,
       u_useHsl: hsl.some(Boolean),
       u_hsl: hsl,
       u_bgMode: hasMask ? modes[bg.mode] : 0,

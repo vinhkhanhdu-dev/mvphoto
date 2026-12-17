@@ -27,10 +27,10 @@ import {
   Thermometer,
   Triangle,
 } from 'lucide-react';
-import { memo, useState, type CSSProperties } from 'react';
+import { memo, useContext, useState, type CSSProperties } from 'react';
 import { PARAMS, type ParamKey } from '../engine/edit';
-import { currentPhoto, useStore } from '../store';
-import { ParamSlider, type SectionIcon } from './controls';
+import { useStore } from '../store';
+import { ParamSlider, SettingsScope, type SectionIcon } from './controls';
 import { BigEyeIcon, BrightEyeIcon, ChinIcon, JawIcon, NoseIcon, SlimIcon, ToothIcon, UnderEyeIcon, VignetteIcon } from './FaceIcons';
 
 const ICONS: Partial<Record<ParamKey, { icon: SectionIcon; short: string }>> = {
@@ -81,7 +81,8 @@ interface TileProps {
 
 const Tile = memo(function Tile({ name, on, disabled, pick }: TileProps) {
   const { min, max, def, label } = PARAMS[name];
-  const value = useStore((s) => currentPhoto(s)?.edit.params[name] ?? def);
+  const scope = useContext(SettingsScope);
+  const value = useStore((s) => scope.get(s, name));
   const { icon: Icon, short } = ICONS[name]!;
   // The ring round the icon fills up with the setting, backwards when it is below its start.
   const turn = ((value - def) / Math.max(max - def, def - min)) * 360;

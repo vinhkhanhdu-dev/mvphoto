@@ -16,7 +16,7 @@ import { LINEAR_CURVE, PARAMS, type ParamKey, type Point } from '../engine/edit'
 import { clamp, curveTable } from '../engine/math';
 import { histogramPath, histogramPeak } from '../engine/scopes';
 import { useScopes } from '../scopeStore';
-import { currentPhoto, useStore } from '../store';
+import { paramOf, useStore } from '../store';
 
 export type SectionIcon = ComponentType<{ size?: number | string; className?: string }>;
 
@@ -75,16 +75,23 @@ const TRACKS: Partial<Record<ParamKey, string>> = {
   vibrance: ramp('#7d7d7d', '#6a9ab0', '#2dc4ff'),
 };
 
+type Store = ReturnType<typeof useStore.getState>;
+/** Where sliders read and write their settings: the photo's, or those of an area of it. */
+export const SettingsScope = createContext<{
+  get: (s: Store, name: ParamKey) => number;
+  set: (name: ParamKey, value: number) => void;
+}>({ get: paramOf, set: (name, value) => useStore.getState().setParam(name, value) });
+
 export function ParamSlider({ name, disabled }: { name: ParamKey; disabled?: boolean }) {
-  const value = useStore((s) => currentPhoto(s)?.edit.params[name] ?? PARAMS[name].def);
-  const setParam = useStore((s) => s.setParam);
+  const scope = useContext(SettingsScope);
+  const value = useStore((s) => scope.get(s, name));
   return (
     <Slider
       {...PARAMS[name]}
       value={value}
       disabled={disabled}
       track={TRACKS[name]}
-      onChange={(v) => setParam(name, v)}
+      onChange={(v) => scope.set(name, v)}
     />
   );
 }

@@ -39,7 +39,9 @@ function useShortcuts() {
       else if (!mod && key === 'b' && s.currentId) {
         s.setBrush({ on: !(s.brush.on && s.tab === 'heal') });
         s.set({ tab: 'heal' });
-      } else if (!mod && key === 'escape' && s.brush.on) s.setBrush({ on: false });
+      } else if (!mod && key === 'escape' && s.region.paint) s.setRegion({ paint: null });
+      else if (!mod && key === 'escape' && s.brush.on) s.setBrush({ on: false });
+      else if (!mod && s.region.paint && (key === '[' || key === ']')) s.setRegion({ size: s.region.size + (key === '[' ? -10 : 10) });
       else if (!mod && key === '[') s.setBrush({ size: s.brush.size - 4 });
       else if (!mod && key === ']') s.setBrush({ size: s.brush.size + 4 });
       else if (!mod && key === '\\') s.set({ showOriginal: true });

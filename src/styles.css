@@ -1158,3 +1158,60 @@ button:active:not(:disabled), .button:active { transform: scale(0.96); }
   .lib-card b { font-size: 13px; }
   .lib-remove { top: 8px; right: 8px; width: 34px; min-height: 34px; }
 }
+
+/* ---------------------------------------------------------------- areas and people */
+
+.handles { position: absolute; inset: 0; pointer-events: none; }
+.handles svg { position: absolute; inset: 0; width: 100%; height: 100%; filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.9)); }
+.handles :is(line, polygon) { fill: none; stroke: #fff; stroke-width: 1.5; }
+/* Larger to the touch than to the eye. */
+.handle { position: absolute; width: 40px; height: 40px; translate: -50% -50%; display: grid; place-items: center; cursor: grab; pointer-events: auto; touch-action: none; }
+.handle:active { cursor: grabbing; }
+.handle::before { content: ''; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6), 0 1px 5px rgb(0 0 0 / 0.6); transition: scale 0.15s; }
+.handle[data-kind='move']::before { width: 18px; height: 18px; background: var(--accent); }
+.handle:is(:hover, :active)::before { scale: 1.2; }
+
+.face-mark { position: absolute; width: var(--face); height: var(--face); min-height: 0; padding: 0; translate: -50% -54%; border-radius: 28%; background: none; box-shadow: none; pointer-events: none; }
+.face-mark:hover:not(:disabled), .face-mark[aria-pressed='true'] { background: none; box-shadow: none; }
+.face-mark::before { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 2.5px rgb(0 0 0 / 0.35); opacity: 0; transition: opacity 0.2s; }
+.face-mark:hover::before { opacity: 0.6; }
+.face-mark[aria-pressed='true']::before { animation: face-mark 1.6s ease-out; opacity: 0; } /* steps aside to leave the face to be judged */
+@keyframes face-mark { 0%, 55% { opacity: 1; } 100% { opacity: 0; } }
+.face-mark b { position: absolute; left: 50%; top: 0; translate: -50% -105%; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: rgb(10 14 12 / 0.75); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.55); color: #fff; font-size: 12px; font-weight: 600; pointer-events: auto; cursor: pointer; }
+.face-mark b::after { content: ''; position: absolute; inset: -9px; }
+.face-mark[aria-pressed='true'] b { background: var(--accent); box-shadow: none; color: var(--on-accent); }
+
+.people { display: grid; gap: 4px; padding: 2px 0 8px; }
+.people .hint { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.faces { display: flex; align-items: center; gap: 7px; overflow-x: auto; scrollbar-width: none; padding: 3px; }
+.faces button { position: relative; flex: none; min-height: 40px; border-radius: 20px; }
+.faces button[aria-checked='true'] { background: rgb(var(--accent-rgb) / 0.12); color: var(--accent); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.55); }
+.faces button:has(img) { width: 40px; padding: 0; border-radius: 50%; }
+.faces img { width: 100%; height: 100%; border-radius: 50%; }
+.faces button[aria-checked='true']:has(img) { box-shadow: 0 0 0 2px var(--accent); }
+.faces b { position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: #18201d; color: var(--text); font-size: 10.5px; font-weight: 600; }
+.faces [data-marked] b { background: var(--accent); color: var(--on-accent); }
+
+.region-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.region-list button { border-radius: 16px; min-height: 32px; }
+.region-list [data-off] { opacity: 0.5; text-decoration: line-through; }
+.region-add { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.region-add button { flex-direction: column; gap: 5px; min-height: 62px; padding: 6px 2px; font-size: 11.5px; }
+.region-add svg { color: var(--accent); }
+.region-tools { display: flex; gap: 5px; }
+.region-tools button { flex: none; min-height: 36px; padding: 0 9px; }
+.region-tools button:not(.icon) { flex: 1; }
+.region-tools .icon { width: 36px; padding: 0; }
+.section .hint svg { vertical-align: -2px; }
+@media (max-width: 900px) {
+  .region-list { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .region-list button { flex: none; }
+  .region-add { display: flex; overflow-x: auto; scrollbar-width: none; }
+  .region-add button { flex: 1 0 70px; min-height: 56px !important; font-size: 11px; }
+  .region-tools .icon { width: 38px; }
+  .people { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 0 2px; }
+  .people .hint { flex: none; }
+  .people .hint span { display: none; }
+  .people .link { display: grid; place-items: center; width: 40px; min-height: 40px; padding: 0; }
+  .faces { padding-block: 3px; }
+}

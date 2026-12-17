@@ -17,6 +17,11 @@ export const LIPS = [
 export const MOUTH = [
   78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191,
 ];
+/** The outline of the face, clockwise from the top of the forehead. */
+export const OVAL = [
+  10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
+  152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+];
 export const CHEEKS = [50, 280];
 /** From the lash line up to just under the brow, where eye shadow goes. */
 export const LIDS = [

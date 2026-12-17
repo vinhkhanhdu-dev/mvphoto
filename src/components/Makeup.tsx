@@ -8,7 +8,7 @@ import {
   type Makeup,
   type ParamKey,
 } from '../engine/edit';
-import { useEdit, useStore } from '../store';
+import { usePortrait, useStore } from '../store';
 import { ParamSlider, Section, type SectionIcon } from './controls';
 import { Brow, BrowIcon, Cheek, CheekIcon, Hair, HairIcon, Iris, LensIcon, Lid, LidIcon, Lips, LipsIcon } from './FaceIcons';
 
@@ -193,23 +193,21 @@ function Picks({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function MakeupItem({ item, disabled }: { item: Item; disabled: boolean }) {
-  const { makeup, params } = useEdit();
+  const { makeup, params } = usePortrait();
   const setMakeup = useStore((s) => s.setMakeup);
-  const change = useStore((s) => s.change);
+  const setPortrait = useStore((s) => s.setPortrait);
   const { Picture, styles } = item;
   const on = params[item.amount] > 0;
   const color = makeup[item.color];
   const custom = on && color !== DEFAULT_MAKEUP[item.color] && !item.shades.some(([hex]) => hex === color);
   const off = () =>
-    change((e) => ({
-      ...e,
+    setPortrait({
       makeup: {
-        ...e.makeup,
         [item.color]: DEFAULT_MAKEUP[item.color],
         ...(styles && { [styles.key]: DEFAULT_MAKEUP[styles.key] }),
       },
-      params: { ...e.params, [item.amount]: 0 },
-    }));
+      params: { [item.amount]: 0 },
+    });
   return (
     <Section title={item.title} icon={item.icon}>
       {styles && (

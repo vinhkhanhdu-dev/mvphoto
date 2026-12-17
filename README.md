@@ -32,6 +32,12 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
+## Chỉnh từng vùng và từng người
+
+- Công cụ "Vùng": tô bằng cọ, chuyển dần, vòng tròn, hoặc để AI chọn người, nền, da, tóc, quần áo. Mỗi vùng có thanh sáng và màu riêng, cộng thêm vào mức của cả ảnh. Tối đa 8 vùng một ảnh.
+- Ảnh từ hai người trở lên: trong "Chân dung" và "Trang điểm", chọn một người (bấm số trên ảnh hoặc hình mặt trong bảng) để chỉnh riêng. Thứ chưa chỉnh riêng vẫn theo mức "Tất cả".
+- Khi áp dụng hàng loạt, chỉ vùng do AI chọn được chép sang ảnh khác; nét cọ, vị trí đặt tay và mức riêng từng người thì không.
+
 ## Ảnh thẻ, giấy tờ
 
 Tự tìm mặt, dựng thẳng đầu, tách người, thay phông và căn tỷ lệ cho 3x4, 4x6, 2x3, 3,5x4,5 và 5x5 cm;
@@ -72,6 +78,7 @@ Mở từ nút "Kết nối". Nối máy ảnh rời chỉ có trong app Android
 | `src/engine/shaders.ts` | Công thức xử lý ảnh trên GPU |
 | `src/engine/renderer.ts` | Thứ tự các bước: da, dáng mặt, màu, nền, cắt; có cache |
 | `src/engine/analyze.ts` | Tìm khuôn mặt, tách da và nền, tạo mask |
+| `src/engine/regions.ts` | Chỉnh từng vùng và chỉnh riêng từng người: tra cứu, hình học, nét cọ |
 | `src/engine/math.ts` | Hàm thuần: hình học, đường cong, mask, tự động cân sáng |
 | `src/raw.ts` | Giải mã RAW |
 | `src/media.ts` | Đọc ảnh, cache, xuất file và ZIP |
@@ -84,6 +91,6 @@ thì tính lại từ ảnh gốc.
 ## Phím tắt
 
 `Ctrl+Z` hoàn tác, `Ctrl+Shift+Z` làm lại, `\` giữ để xem ảnh gốc, `←` `→` chuyển ảnh,
-`B` bật tắt cọ xóa mụn, `[` `]` đổi cỡ cọ,
+`B` bật tắt cọ xóa mụn, `[` `]` đổi cỡ cọ (cả cọ vùng), `Esc` cất cọ,
 `Ctrl+A` chọn tất cả, `Ctrl+E` xuất. Nhấp đúp vào thanh trượt để đặt lại.
 # mvphoto

@@ -202,6 +202,54 @@ export interface Look {
   swatches: string[];
 }
 
+/** The colour settings an area can have of its own, added to those of the whole photo. */
+export const LOCAL_KEYS = [
+  'exposure', 'contrast', 'highlights',
+  'shadows', 'temp', 'tint',
+  'saturation', 'clarity', 'sharpen',
+] as const satisfies readonly ParamKey[];
+export type LocalKey = (typeof LOCAL_KEYS)[number];
+export type LocalParams = Record<LocalKey, number>;
+
+/** In the order of `u_kind` in the REGION shader. */
+export const REGION_KINDS = ['brush', 'linear', 'radial', 'person', 'background', 'skin', 'hair', 'clothes'] as const;
+export type RegionKind = (typeof REGION_KINDS)[number];
+
+/** One pull of the area brush. */
+export interface Stroke {
+  r: number;
+  erase: boolean;
+  points: Point[];
+}
+
+/** Part of the photo with colour settings of its own. Places are in units of the photo's long side. */
+export interface Region {
+  id: string;
+  kind: RegionKind;
+  off: boolean;
+  invert: boolean;
+  /** Softness of the edge of strokes and round areas, 0..100. */
+  feather: number;
+  /** Linear: where it is at full strength and where it ends. Radial: centre and the two radii. */
+  a: Point;
+  b: Point;
+  /** Of the first radius, in radians. */
+  angle: number;
+  /** Limits an area the AI found to the person here. */
+  who: Point | null;
+  /** Painted on top of any kind of area, to add to it or take away. */
+  strokes: Stroke[];
+  params: LocalParams;
+}
+
+/** What differs for one person in a group photo; everything else follows the photo's settings. */
+export interface PersonEdit {
+  /** Their nose, which tells who it is. */
+  at: Point;
+  params: Partial<Params>;
+  makeup: Partial<Makeup>;
+}
+
 export interface Edit {
   params: Params;
   look: Look | null;
@@ -210,6 +258,8 @@ export interface Edit {
   crop: Crop;
   makeup: Makeup;
   heals: Heal[];
+  regions: Region[];
+  people: PersonEdit[];
 }
 
 export const DEFAULT_CROP: Crop = {
@@ -232,6 +282,8 @@ export const DEFAULT_EDIT: Edit = {
   crop: DEFAULT_CROP,
   makeup: DEFAULT_MAKEUP,
   heals: [],
+  regions: [],
+  people: [],
 };
 
 /** Fills in what an edit saved by an older version does not have yet. */
@@ -243,8 +295,10 @@ export const upgradeEdit = (edit: Edit): Edit => ({
 });
 
 /** True when the edit needs face landmarks or segmentation to render correctly. */
-export const needsAnalysis = ({ params, bg }: Edit) =>
+export const needsAnalysis = ({ params, bg, regions, people }: Edit) =>
   bg.mode !== 'none' ||
+  people.length > 0 ||
+  regions.some((r) => !['brush', 'linear', 'radial'].includes(r.kind)) ||
   keysOf(...PORTRAIT_GROUPS).some((k) => k !== 'texture' && params[k] !== 0);
 
 export const isEdited = (edit: Edit) => JSON.stringify(edit) !== JSON.stringify(DEFAULT_EDIT);
