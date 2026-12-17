@@ -5,6 +5,7 @@ import { DEFAULT_EDIT, DEFAULT_PARAMS, type Params, type Point } from './engine/
 import {
   alignPoints,
   checkFace,
+  ID_SPECS,
   keepConnected,
   keyOut,
   measureHead,
@@ -271,13 +272,21 @@ export async function printSheet(look: Look, paper: { w: number; h: number }) {
 // ---------------------------------------------------------------- the studio version, by Codex
 
 const OPENAI_URL = `${import.meta.env.BASE_URL}api/openai`;
-export const OUTFITS = [
-  { id: 'own', label: 'Giữ nguyên' },
+/** One thing for Codex to do; a wish is in the user's own words. */
+export interface Task {
+  id: string;
+  label: string;
+  wish?: string;
+}
+export const STUDIO: Task = { id: 'own', label: 'Dựng ảnh studio' };
+export const TASKS: Task[] = [
   { id: 'shirt', label: 'Sơ mi trắng' },
   { id: 'suit', label: 'Vest, cà vạt' },
   { id: 'blazer', label: 'Vest nữ' },
   { id: 'aodai', label: 'Áo dài trắng' },
+  { id: 'hair', label: 'Gọn tóc, lộ tai' },
 ];
+export const WISH_LENGTH = 300;
 const CANVAS = { w: 1024, h: 1536 };
 /** More chest than an ID photo shows, so that the body fills every size. */
 const ROOMY = { head: 0.42, top: 0.14 };
@@ -290,16 +299,17 @@ const ENLARGE = 1.5;
 const MOST_OFF = 0.025;
 
 export class CodexError extends Error {
-  constructor(public kind: 'login' | 'limit' | 'failed' | 'backdrop' | 'face') {
+  constructor(public kind: 'login' | 'limit' | 'crowded' | 'failed' | 'backdrop' | 'face') {
     super(PROBLEMS[kind] ?? PROBLEMS.failed);
   }
 }
 const PROBLEMS: Record<string, string> = {
   login: 'OpenAI yêu cầu đăng nhập lại.',
   limit: 'Tài khoản OpenAI đã hết lượt tạo ảnh. Hãy thử lại sau.',
-  failed: 'Codex không xử lý được ảnh này, đang dùng bản làm trên máy.',
-  backdrop: 'Codex trả về phông không sạch, đang dùng bản làm trên máy. Hãy bấm "Làm lại".',
-  face: 'Codex vẽ lệch khuôn mặt nên ảnh đó bị loại, đang dùng bản làm trên máy. Hãy bấm "Làm lại".',
+  crowded: 'OpenAI đang quá tải, vẫn giữ ảnh trước đó. Lát nữa hãy bấm "Làm lại".',
+  failed: 'Codex không xử lý được ảnh này, vẫn giữ ảnh trước đó.',
+  backdrop: 'Codex trả về phông không sạch, vẫn giữ ảnh trước đó. Hãy bấm "Làm lại".',
+  face: 'Codex vẽ lệch khuôn mặt nên ảnh đó bị loại, vẫn giữ ảnh trước đó. Hãy bấm "Làm lại".',
 };
 const FLAWS: Record<string, string> = {
   glasses: 'Đang đeo kính',
@@ -414,21 +424,28 @@ function giveFaceBack(drawn: ImageData, source: Source, to: readonly [number, nu
     }
 }
 
+/** A small picture of the result for the history. */
+export function miniature({ bitmap, matte, head }: Source) {
+  const { canvas, ctx } = newCanvas(96, 128);
+  draw(ctx, matte ?? bitmap, head, ID_SPECS[0], '#cfd8dc');
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
 /**
- * Codex draws the portrait anew as taken in a studio: hair, neck, shoulders, light, and other
- * clothes if wanted, on a backdrop that comes off cleanly. The face itself is put back from the
- * photo, so that the papers still show the same person.
+ * Codex draws the portrait anew as taken in a studio: hair, neck, shoulders, light, and whatever
+ * else the task is, on a backdrop that comes off cleanly. It goes on from `from`, which may be an
+ * earlier result. The face always comes from `real`, the photo itself, so that it does not wear off
+ * from step to step and the papers still show the same person.
  */
-export async function remake(source: Source, outfit: string, signal: AbortSignal): Promise<Source> {
+export async function remake(from: Source, real: Source, task: Task, signal: AbortSignal): Promise<Source> {
   const sent = newCanvas(CANVAS.w, CANVAS.h);
-  // With its own background: there the true outline of the hair can be seen.
-  sent.ctx.fillStyle = '#d4d6d8';
-  sent.ctx.fillRect(0, 0, CANVAS.w, CANVAS.h);
-  sent.ctx.imageSmoothingQuality = 'high';
-  sent.ctx.setTransform(...place(source.head, ROOMY, CANVAS.w, CANVAS.h));
-  sent.ctx.drawImage(source.bitmap, 0, 0);
+  const lay = (under: string) => draw(sent.ctx, from.matte ?? from.bitmap, from.head, ROOMY, under);
+  // A photo goes with its own background: there the true outline of the hair can be seen.
+  lay('#d4d6d8');
   const key = keyFor(sent.canvas);
-  const response = await fetch(`${OPENAI_URL}/photo?outfit=${outfit}&key=${key}`, { method: 'POST', body: await toBlob(sent.canvas, 'image/png'), signal });
+  if (from.matte) lay(key === 'green' ? '#00ff00' : '#0000ff');
+  const query = new URLSearchParams({ task: task.id, key, ...(task.wish && { wish: task.wish }) });
+  const response = await fetch(`${OPENAI_URL}/photo?${query}`, { method: 'POST', body: await toBlob(sent.canvas, 'image/png'), signal });
   const answer = (await response.json().catch(() => ({ error: 'failed' }))) as { error?: CodexError['kind']; image: string; flaws: string[] };
   if (!response.ok) throw new CodexError(answer.error ?? 'failed');
 
@@ -441,15 +458,15 @@ export async function remake(source: Source, outfit: string, signal: AbortSignal
   const bitmap = await createImageBitmap(big.canvas);
   const whole = { bitmap, face: (await analyzeBitmap(bitmap, () => {})).faces[0] };
   if (!whole.face) throw new CodexError('face');
-  const to = alignPoints(spots(source, STEADY), spots(whole, STEADY));
-  const off = misfit(spots(source, TELLING), spots(whole, TELLING), to, whole.face.width * Math.max(w, h));
+  const to = alignPoints(spots(real, STEADY), spots(whole, STEADY));
+  const off = misfit(spots(real, TELLING), spots(whole, TELLING), to, whole.face.width * Math.max(w, h));
   const oval = spots(whole, OVAL);
   bitmap.close();
   if (off > MOST_OFF) throw new CodexError('face');
 
   const picture = big.ctx.getImageData(0, 0, w, h);
   if (!keyOut(picture.data, w, h, key)) throw new CodexError('backdrop');
-  giveFaceBack(picture, source, to, oval);
+  giveFaceBack(picture, real, to, oval);
   const matte = await createImageBitmap(picture);
   // The picture itself is solid: what is half covered gets its transparency from the matte, once.
   for (let i = 3; i < picture.data.length; i += 4) {
@@ -457,5 +474,5 @@ export async function remake(source: Source, outfit: string, signal: AbortSignal
     picture.data[i] = 255;
   }
   const made = await study(await createImageBitmap(picture), () => {}, matte);
-  return { ...made, checks: [...source.checks, ...answer.flaws.flatMap((f) => (FLAWS[f] ? [{ ok: false, text: FLAWS[f] }] : []))] };
+  return { ...made, checks: [...real.checks, ...answer.flaws.flatMap((f) => (FLAWS[f] && !(task.id === 'hair' && f === 'ears_hidden') ? [{ ok: false, text: FLAWS[f] }] : []))] };
 }

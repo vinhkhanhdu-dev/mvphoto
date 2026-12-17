@@ -1,4 +1,4 @@
-import { Cable, Camera, ChevronRight, FolderOpen, IdCard, ImagePlus, Share2, Smartphone, Trash2 } from 'lucide-react';
+import { Cable, Camera, FolderOpen, IdCard, ImagePlus, Share2, Smartphone, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
   clearExports,
@@ -108,6 +108,15 @@ export function Home(props: { onBrowse: () => void; onShoot: () => void; onTethe
     await load();
   };
 
+  const tools = [
+    { icon: ImagePlus, title: 'Mở ảnh', text: 'Chọn từ máy, hoặc kéo thả vào đây', onClick: onBrowse },
+    { icon: Camera, title: 'Chụp ảnh', text: 'Dùng camera của thiết bị này', onClick: onShoot },
+    { icon: IdCard, title: 'Ảnh thẻ, giấy tờ', text: '3x4, 4x6, hộ chiếu, visa', onClick: onId },
+    isNative
+      ? { icon: Cable, title: 'Kết nối máy ảnh', text: 'Chụp và nhận ảnh trực tiếp', onClick: onTether }
+      : { icon: Smartphone, title: 'Chụp bằng điện thoại', text: 'Ảnh chuyển thẳng về đây', onClick: onTether },
+  ];
+
   return (
     <main className="home">
       <header className="home-head">
@@ -117,27 +126,21 @@ export function Home(props: { onBrowse: () => void; onShoot: () => void; onTethe
             {photos.length} ảnh · {bytes(total)} trên máy này
           </p>
         </div>
-        <div className="home-start">
-          <button onClick={onTether} title={isNative ? 'Kết nối máy ảnh' : 'Chụp bằng điện thoại'} aria-label={isNative ? 'Kết nối máy ảnh' : 'Chụp bằng điện thoại'}>
-            {isNative ? <Cable size={18} aria-hidden /> : <Smartphone size={18} aria-hidden />} Kết nối
-          </button>
-          <button onClick={onShoot}>
-            <Camera size={18} aria-hidden /> Chụp ảnh
-          </button>
-          <button className="primary" onClick={onBrowse}>
-            <ImagePlus size={18} aria-hidden /> Mở ảnh mới
-          </button>
-        </div>
       </header>
 
-      <button className="home-id" onClick={onId}>
-        <span aria-hidden>
-          <IdCard size={22} />
-        </span>
-        <b>Ảnh thẻ, giấy tờ</b>
-        <small>3x4, 4x6, hộ chiếu, visa. Tự căn mặt và thay phông.</small>
-        <ChevronRight size={18} aria-hidden />
-      </button>
+      <ul className="home-tools">
+        {tools.map(({ icon: Icon, title, text, onClick }, i) => (
+          <li key={title}>
+            <button className="home-tool" data-main={i === 0 || undefined} onClick={onClick}>
+              <span aria-hidden>
+                <Icon size={20} />
+              </span>
+              <b>{title}</b>
+              <small>{text}</small>
+            </button>
+          </li>
+        ))}
+      </ul>
 
       <div className="home-bar">
         <Choice
@@ -198,14 +201,6 @@ export function Home(props: { onBrowse: () => void; onShoot: () => void; onTethe
             <FolderOpen size={30} aria-hidden />
             <b>Chưa có ảnh nào</b>
             <span>Ảnh bạn mở sẽ được giữ ở đây cùng bản chỉnh, lần sau mở lại là làm tiếp được.</span>
-            <div className="home-start">
-              <button onClick={onShoot}>
-                <Camera size={18} aria-hidden /> Chụp ảnh
-              </button>
-              <button className="primary" onClick={onBrowse}>
-                <ImagePlus size={18} aria-hidden /> Mở ảnh để bắt đầu
-              </button>
-            </div>
           </div>
         ))}
 

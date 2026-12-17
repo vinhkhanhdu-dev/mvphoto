@@ -151,39 +151,40 @@ export function App() {
             </span>
           </button>
         </h1>
-        <button onClick={browse} aria-label="Mở ảnh" title="Mở ảnh">
-          <FolderOpen size={17} aria-hidden /> <span className="label">Mở ảnh</span>
-        </button>
-        <button onClick={shoot} aria-label="Chụp ảnh" title="Chụp ảnh bằng camera">
-          <CameraIcon size={17} aria-hidden /> <span className="label">Chụp ảnh</span>
-        </button>
-        <button className="bar-id" onClick={() => void idPhoto()} aria-label="Ảnh thẻ" title="Làm ảnh thẻ 3x4, 4x6, thay phông giấy tờ">
-          <IdCard size={17} aria-hidden /> <span className="label">Ảnh thẻ</span>
-        </button>
-        <div className="bar-name">
-          {photo && (
-            <>
+        {/* The library has its own ways to start, and nothing to undo or export yet. */}
+        {photo && (
+          <>
+            <button onClick={browse} aria-label="Mở ảnh" title="Mở ảnh">
+              <FolderOpen size={17} aria-hidden /> <span className="label">Mở ảnh</span>
+            </button>
+            <button onClick={shoot} aria-label="Chụp ảnh" title="Chụp ảnh bằng camera">
+              <CameraIcon size={17} aria-hidden /> <span className="label">Chụp ảnh</span>
+            </button>
+            <button className="bar-id" onClick={() => void idPhoto()} aria-label="Ảnh thẻ" title="Làm ảnh thẻ 3x4, 4x6, thay phông giấy tờ">
+              <IdCard size={17} aria-hidden /> <span className="label">Ảnh thẻ</span>
+            </button>
+            <div className="bar-name">
               <b>{photo.name}</b>
               <span>
                 {photo.width} × {photo.height}
               </span>
-            </>
-          )}
-        </div>
-        <div className="bar-group">
-          <button className="icon" disabled={!photo?.past} onClick={undo} aria-label="Hoàn tác" title="Hoàn tác (Ctrl+Z)">
-            <Undo2 size={17} />
-          </button>
-          <button className="icon" disabled={!photo?.future} onClick={redo} aria-label="Làm lại" title="Làm lại (Ctrl+Shift+Z)">
-            <Redo2 size={17} />
-          </button>
-        </div>
-        <button disabled={!photo} aria-pressed={compare} aria-label="So sánh" onClick={() => set({ compare: !compare })} title="Kéo vạch để so ảnh gốc với ảnh đã chỉnh">
-          <Columns2 size={17} aria-hidden /> <span className="label">So sánh</span>
-        </button>
-        <button className="primary" disabled={!photo} onClick={() => set({ exporting: true })} title="Xuất ảnh (Ctrl+E)">
-          <Download size={16} aria-hidden /> Xuất
-        </button>
+            </div>
+            <div className="bar-group">
+              <button className="icon" disabled={!photo.past} onClick={undo} aria-label="Hoàn tác" title="Hoàn tác (Ctrl+Z)">
+                <Undo2 size={17} />
+              </button>
+              <button className="icon" disabled={!photo.future} onClick={redo} aria-label="Làm lại" title="Làm lại (Ctrl+Shift+Z)">
+                <Redo2 size={17} />
+              </button>
+            </div>
+            <button aria-pressed={compare} aria-label="So sánh" onClick={() => set({ compare: !compare })} title="Kéo vạch để so ảnh gốc với ảnh đã chỉnh">
+              <Columns2 size={17} aria-hidden /> <span className="label">So sánh</span>
+            </button>
+            <button className="primary" onClick={() => set({ exporting: true })} title="Xuất ảnh (Ctrl+E)">
+              <Download size={16} aria-hidden /> Xuất
+            </button>
+          </>
+        )}
       </header>
 
       <input
@@ -222,7 +223,7 @@ export function App() {
           }}
         />
       )}
-      {idFiles && <IdPhoto files={idFiles} accept={ACCEPT} onClose={() => setIdFiles(null)} />}
+      {idFiles && <IdPhoto files={idFiles} accept={ACCEPT} onEdit={(file) => void add([file], true)} onClose={() => setIdFiles(null)} />}
       {tethering && (
         <Tether
           onDone={(files) => {

@@ -1,11 +1,22 @@
-import { AlertTriangle, Camera as CameraIcon, Check, Download, IdCard, ImagePlus, LayoutGrid, LogIn, Plus, Printer, RotateCcw, Smartphone, Sparkles, User, X } from 'lucide-react';
+import { AlertTriangle, ArrowUp, Camera as CameraIcon, Check, Download, IdCard, ImagePlus, LayoutGrid, LogIn, Plus, Printer, Redo2, RotateCcw, SlidersHorizontal, Smartphone, Sparkles, Undo2, User, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BLUE, ID_SPECS, NO_ADJUST, planSheet, SHEETS, WHITE, type Adjust } from '../engine/idspec';
-import { askCodex, bodyMissing, CodexError, cutOut, draw, drawSheet, fitBody, openPhoto, OUTFITS, photoFile, printSheet, remake, sheetFile, signIn, type Look, type Source } from '../idphoto';
+import { askCodex, bodyMissing, CodexError, cutOut, draw, drawSheet, fitBody, miniature, openPhoto, photoFile, printSheet, remake, sheetFile, signIn, STUDIO, TASKS, WISH_LENGTH, type Look, type Source, type Task } from '../idphoto';
 import { isNative, saveBlobs } from '../media';
 import { Camera } from './Camera';
 import { Choice, Slider } from './controls';
 import { Shutter } from './Loading';
+
+/** One state of the photo to go on from or to come back to. The first is what this device made. */
+interface Step {
+  id: string;
+  label: string;
+  source: Source;
+  thumb: string;
+  task?: Task;
+  from?: Step;
+}
+const MOST_STEPS = 10;
 
 interface Person {
   id: string;
@@ -14,9 +25,10 @@ interface Person {
   step: string | null;
   problem?: string;
   own?: Source;
-  /** What Codex made of it, by outfit. */
-  studio: Record<string, Source>;
-  outfit: string;
+  steps: Step[];
+  /** The step that is shown, saved and gone on from. */
+  at: number;
+  doing?: string;
   /** Set while Codex is at it: when it began, or 0 while waiting for its turn. */
   since?: number;
   cut?: ImageBitmap;
@@ -31,11 +43,13 @@ const COLORS = [
   { value: '#e3e6e8', label: 'Xám nhạt' },
 ];
 
+const shown = (p: Person) => p.steps[p.at]?.source;
+
 /** Remembered once chosen, as it sends photos to OpenAI. */
 const CODEX_KEY = 'editphoto-id-codex';
 
 /** From any portraits to photos for papers: cut out, straightened, on a plain background, ready to print. */
-export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: string; onClose: () => void }) {
+export function IdPhoto({ files, accept, onEdit, onClose }: { files: File[]; accept: string; onEdit: (file: File) => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [people, setPeople] = useState<Person[]>([]);
@@ -48,13 +62,15 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
   const [view, setView] = useState<'photo' | 'sheet'>('photo');
   const [shooting, setShooting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [wish, setWish] = useState('');
   const [note, setNote] = useState<string | null>(null);
   const [codex, setCodex] = useState<{ installed: boolean; ready: boolean } | null>(null);
   const [wanted, setWanted] = useState(() => !isNative && localStorage.getItem(CODEX_KEY) === '1');
   const [signingIn, setSigningIn] = useState<AbortController | null>(null);
   const alive = useRef(true);
   const work = useRef<Promise<unknown>>(Promise.resolve());
-  const studio = useRef<Promise<unknown>>(Promise.resolve());
+  /** Photos are with Codex a few at a time, each in a lane of its own. */
+  const lanes = useRef(Array.from({ length: 3 }, () => ({ queued: 0, last: Promise.resolve() as Promise<unknown> })));
   const jobs = useRef(new Map<string, AbortController>());
 
   const change = (id: string, patch: Partial<Person>) =>
@@ -63,7 +79,7 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
   const add = (list: File[]) => {
     const fresh = list.map((file): { file: File; person: Person } => ({
       file,
-      person: { id: crypto.randomUUID(), name: file.name.replace(/\.[^.]+$/, ''), thumb: URL.createObjectURL(file), step: 'Đang chờ', studio: {}, outfit: 'own', adjust: NO_ADJUST },
+      person: { id: crypto.randomUUID(), name: file.name.replace(/\.[^.]+$/, ''), thumb: URL.createObjectURL(file), step: 'Đang chờ', steps: [], at: 0, adjust: NO_ADJUST },
     }));
     if (!fresh.length) return;
     setPeople((p) => [...p, ...fresh.map((f) => f.person)]);
@@ -74,7 +90,7 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
         change(person.id, { step: 'Tìm khuôn mặt và tách phông' });
         try {
           const own = await openPhoto(file, (n) => change(person.id, { step: n < 1 ? `Tải mô hình AI ${Math.round(n * 100)}%` : 'Tìm khuôn mặt và tách phông' }));
-          change(person.id, { own, step: 'Căn khung và cân sáng' });
+          change(person.id, { own, steps: [{ id: person.id, label: 'Trên máy', source: own, thumb: miniature(own) }], step: 'Căn khung và cân sáng' });
         } catch (e) {
           console.error(e);
           change(person.id, { step: null, problem: e instanceof Error ? e.message : String(e) });
@@ -95,25 +111,36 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
   }, []);
 
   const on = wanted && !!codex?.ready;
-  const shown = (p: Person) => (on && p.studio[p.outfit]) || p.own;
 
-  const remakeOne = (p: Person, outfit: string) => {
+  /** Codex takes the step `from` and does `task` to it; what comes out is a new step. */
+  const goOn = (p: Person, task: Task, from: Step) => {
     jobs.current.get(p.id)?.abort();
     const job = new AbortController();
     jobs.current.set(p.id, job);
+    last.current.set(p.id, { task, from });
     setNote(null);
-    change(p.id, { outfit, since: 0 });
-    studio.current = studio.current.then(async () => {
+    change(p.id, { since: 0, doing: task.label });
+    const lane = lanes.current.reduce((best, l) => (l.queued < best.queued ? l : best));
+    lane.queued++;
+    lane.last = lane.last.then(async () => {
       if (job.signal.aborted) return;
       change(p.id, { since: Date.now() });
       try {
-        const source = await remake(p.own!, outfit, job.signal);
-        if (alive.current) setPeople((list) => list.map((q) => (q.id === p.id ? { ...q, studio: { ...q.studio, [outfit]: source } } : q)));
-        made.current.delete(p.id);
+        const source = await remake(from.source, p.own!, task, job.signal);
+        const step: Step = { id: crypto.randomUUID(), task, from, label: task.label, source, thumb: miniature(source) };
+        if (alive.current && !job.signal.aborted)
+          setPeople((list) =>
+            list.map((q) => {
+              if (q.id !== p.id) return q;
+              // The oldest results go when there are many; the first step is the photo itself.
+              const steps = [...q.steps, step].filter((_, i, all) => i === 0 || i > all.length - MOST_STEPS);
+              return { ...q, steps, at: steps.length - 1 };
+            }),
+          );
       } catch (e) {
         if (job.signal.aborted || !alive.current) return;
         console.warn(e);
-        setNote(e instanceof CodexError ? e.message : 'Không xử lý được bằng Codex, đang dùng bản làm trên máy.');
+        setNote(e instanceof CodexError ? e.message : 'Không xử lý được bằng Codex, vẫn giữ ảnh trước đó.');
         if (e instanceof CodexError && e.kind === 'login') setCodex({ installed: true, ready: false });
         else failed.current.add(p.id);
       } finally {
@@ -122,8 +149,10 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
           change(p.id, { since: undefined });
         }
       }
-    });
+    }).finally(() => lane.queued--);
   };
+  /** What was asked for last, to ask again. */
+  const last = useRef(new Map<string, { task: Task; from: Step }>());
   /** Not tried again by itself; the user can ask for it. */
   const failed = useRef(new Set<string>());
   const stopOne = (p: Person) => {
@@ -139,7 +168,7 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
       for (const p of people) if (jobs.current.has(p.id)) (stopOne(p), failed.current.delete(p.id));
       return;
     }
-    for (const p of people) if (p.own && !p.studio[p.outfit] && !jobs.current.has(p.id) && !failed.current.has(p.id)) remakeOne(p, p.outfit);
+    for (const p of people) if (p.steps.length === 1 && !jobs.current.has(p.id) && !failed.current.has(p.id)) goOn(p, STUDIO, p.steps[0]);
   }, [people, on]);
 
   const choose = (yes: boolean) => {
@@ -147,6 +176,7 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
     failed.current.clear();
     setNote(null);
     setWanted(yes);
+    setPeople((list) => list.map((p) => ({ ...p, at: yes ? Math.max(0, p.steps.length - 1) : 0 })));
   };
   const logIn = async () => {
     const stop = new AbortController();
@@ -185,7 +215,7 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
           )}
         </>
       ) : (
-        <p className="hint">Ảnh được gửi tới OpenAI bằng tài khoản ChatGPT của bạn, mỗi ảnh vài phút. Tóc, cổ, vai và ánh sáng được vẽ lại; khuôn mặt ghép lại từ ảnh gốc.</p>
+        <p className="hint">Ảnh được gửi tới OpenAI bằng tài khoản ChatGPT của bạn, mỗi ảnh khoảng một phút. Tóc, cổ, vai và ánh sáng được vẽ lại; khuôn mặt ghép lại từ ảnh gốc.</p>
       )}
     </div>
   );
@@ -195,7 +225,7 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
   useEffect(() => {
     for (const p of people) {
       const source = shown(p);
-      const key = `${source === p.own ? '' : p.outfit}|${light}|${retouch}`;
+      const key = `${p.steps[p.at]?.id}|${light}|${retouch}`;
       if (!source || made.current.get(p.id) === key) continue;
       made.current.set(p.id, key);
       void cutOut(source, { light, retouch }).then(
@@ -203,15 +233,20 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
         (e) => change(p.id, { step: null, problem: String(e) }),
       );
     }
-  }, [people, light, retouch, on]);
+  }, [people, light, retouch]);
 
   const current = people.find((p) => p.id === currentId) ?? null;
-  const source = current && shown(current);
+  const here = current ? current.steps[current.at] : undefined;
+  const source = here?.source;
+  const working = current?.since !== undefined;
+  const move = (by: number) => {
+    if (current) change(current.id, { at: Math.max(0, Math.min(current.steps.length - 1, current.at + by)) });
+  };
   const ready = people.filter((p) => p.cut && shown(p));
   const lookOf = (p: Person): Look => ({ cut: p.cut!, head: shown(p)!.head, spec, bg, adjust: fitBody(shown(p)!, spec, p.adjust) });
   const plan = useMemo(() => planSheet(paper, spec), [paper, spec]);
   const perSheet = plan.cols * plan.rows;
-  const checks = source
+  const checks = source && current
     ? [...source.checks, ...(bodyMissing(source, spec, fitBody(source, spec, current.adjust)) ? [{ ok: false, text: 'Ảnh thiếu phần vai, hãy phóng to mặt hoặc chụp rộng hơn' }] : [])]
     : [];
 
@@ -238,10 +273,33 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
     }
   };
 
+  const edit = async () => {
+    setSaving(true);
+    try {
+      onEdit(new File([await photoFile(lookOf(current!))], `${current!.name}-${spec.id}.jpg`, { type: 'image/jpeg' }));
+      dialog.current!.close();
+    } catch (e) {
+      console.error(e);
+      setNote('Không mở được ảnh này. Hãy thử lại.');
+      setSaving(false);
+    }
+  };
+
   const adjust = (patch: Partial<Adjust>) => current && change(current.id, { adjust: { ...current.adjust, ...patch } });
 
   return (
-    <dialog ref={dialog} className="idphoto" aria-labelledby="id-title" onClose={(e) => e.target === dialog.current && onClose()}>
+    <dialog
+      ref={dialog}
+      className="idphoto"
+      aria-labelledby="id-title"
+      onKeyDown={(e) => {
+        const key = e.key.toLowerCase();
+        if (!(e.ctrlKey || e.metaKey) || (key !== 'z' && key !== 'y') || (e.target as HTMLElement).matches('input[type=text], input[type=number]')) return;
+        e.preventDefault();
+        move(key === 'y' || e.shiftKey ? 1 : -1);
+      }}
+      onClose={(e) => e.target === dialog.current && onClose()}
+    >
       <header className="id-bar">
         <IdCard size={20} aria-hidden />
         <h2 id="id-title">Ảnh thẻ, giấy tờ</h2>
@@ -308,7 +366,7 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
               )}
               {current && !current.step && current.since !== undefined && (
                 <p className="tether-note" role="status">
-                  <Shutter size={16} /> {current.since ? <Elapsed since={current.since} /> : 'Đang chờ đến lượt Codex'}
+                  <Shutter size={16} /> {current.since ? <Elapsed what={current.doing ?? ''} since={current.since} /> : 'Đang chờ đến lượt Codex'}
                   <button className="link" onClick={() => stopOne(current)}>
                     Hủy
                   </button>
@@ -349,17 +407,77 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
             <div className="id-tools">
               {way && <h3>Cách xử lý</h3>}
               {way}
-              {on && current?.own && (
+              {current && current.steps.length > 1 && (
                 <>
                   <h3>
-                    Trang phục
-                    <button className="link" disabled={current.since !== undefined} onClick={() => remakeOne(current, current.outfit)}>
-                      <RotateCcw size={13} aria-hidden /> Làm lại
-                    </button>
+                    Lịch sử
+                    <span className="id-moves">
+                      <button className="icon" aria-label="Lùi một bước" title="Lùi một bước (Ctrl+Z)" disabled={!current.at} onClick={() => move(-1)}>
+                        <Undo2 size={16} />
+                      </button>
+                      <button className="icon" aria-label="Tới một bước" title="Tới một bước (Ctrl+Shift+Z)" disabled={current.at >= current.steps.length - 1} onClick={() => move(1)}>
+                        <Redo2 size={16} />
+                      </button>
+                    </span>
                   </h3>
-                  <Choice label="Trang phục" options={OUTFITS.map((o) => ({ value: o.id, label: o.label }))} value={current.outfit} onChange={(id) => (current.studio[id] ? (stopOne(current), change(current.id, { outfit: id })) : remakeOne(current, id))} />
+                  <ol className="id-steps" aria-label="Lịch sử xử lý">
+                    {current.steps.map((s, i) => {
+                      const base = s.from ? current.steps.indexOf(s.from) : -1;
+                      return (
+                        <li key={s.id} ref={i === current.at ? intoView : undefined}>
+                          <button aria-current={i === current.at ? 'step' : undefined} title={s.label} onClick={() => change(current.id, { at: i })}>
+                            <img src={s.thumb} alt="" />
+                            <b>{i + 1}</b>
+                            <span>{s.label}</span>
+                            {base >= 0 && base !== i - 1 && <small>từ bước {base + 1}</small>}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ol>
                 </>
               )}
+              {on && here && current && (
+                <>
+                  <h3>
+                    {current.steps.length > 1 ? `Làm tiếp từ bước ${current.at + 1}` : 'Làm tiếp bằng Codex'}
+                    {last.current.has(current.id) && (
+                      <button className="link" disabled={working} onClick={() => goOn(current, last.current.get(current.id)!.task, last.current.get(current.id)!.from)}>
+                        <RotateCcw size={13} aria-hidden /> Làm lại
+                      </button>
+                    )}
+                  </h3>
+                  <div className="choice">
+                    {(current.steps.length > 1 ? TASKS : [STUDIO, ...TASKS]).map((t) => (
+                      <button key={t.id} disabled={working} onClick={() => goOn(current, t, here)}>
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                  <form
+                    className="id-wish"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const text = wish.trim();
+                      if (!text || working) return;
+                      goOn(current, { id: 'wish', label: text, wish: text }, here);
+                      setWish('');
+                    }}
+                  >
+                    <input type="text" aria-label="Yêu cầu khác" placeholder="Yêu cầu khác, ví dụ: cà vạt màu đỏ đô" maxLength={WISH_LENGTH} value={wish} onChange={(e) => setWish(e.target.value)} />
+                    <button className="icon" aria-label="Gửi yêu cầu" title="Gửi yêu cầu" disabled={working || !wish.trim()}>
+                      <ArrowUp size={17} />
+                    </button>
+                  </form>
+                  <p className="hint">Sửa được tóc, trang phục, cổ, vai và ánh sáng. Khuôn mặt luôn lấy từ ảnh gốc nên không đổi.</p>
+                </>
+              )}
+              {current?.cut && (
+                <button className="id-edit" disabled={saving} onClick={() => void edit()}>
+                  <SlidersHorizontal size={15} aria-hidden /> Mở ảnh này trong trình chỉnh sửa
+                </button>
+              )}
+              {current && current.steps.length > 1 && <p className="hint">Lịch sử mất khi đóng phần ảnh thẻ. Hãy lưu ảnh cần giữ trước.</p>}
 
               <h3>Khổ ảnh (cm)</h3>
               <div className="id-specs" role="radiogroup" aria-label="Khổ ảnh">
@@ -456,7 +574,13 @@ export function IdPhoto({ files, accept, onClose }: { files: File[]; accept: str
   );
 }
 
-function Elapsed({ since }: { since: number }) {
+/** Keeps the chosen step in sight without moving the panel around it. */
+const intoView = (li: HTMLLIElement | null) => {
+  const row = li?.parentElement;
+  if (row) row.scrollTo({ left: li.offsetLeft - row.offsetLeft - (row.clientWidth - li.offsetWidth) / 2, behavior: 'smooth' });
+};
+
+function Elapsed({ what, since }: { what: string; since: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -465,7 +589,7 @@ function Elapsed({ since }: { since: number }) {
   const s = Math.max(0, Math.round((now - since) / 1000));
   return (
     <>
-      Codex đang dựng ảnh, {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}
+      <span className="id-doing">Codex: {what}</span> {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}
     </>
   );
 }

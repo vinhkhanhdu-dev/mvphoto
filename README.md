@@ -40,7 +40,7 @@ lưu ảnh lẻ 600 dpi hoặc tờ in 300 dpi. Thông số từng khổ nằm t
 
 Có hai cách xử lý. "Trên máy" chạy ngay trong trình duyệt hoặc app. "Codex" dựng lại tóc, vai, ánh sáng
 và trang phục trên phông đơn sắc bằng OpenAI, soát lỗi giấy tờ, rồi ghép khuôn mặt thật từ ảnh gốc vào; mặt
-bị vẽ lệch thì ảnh đó bị loại. Cách này cần Codex CLI trên máy chạy `npm run dev` hoặc `npm run preview` và
+bị vẽ lệch thì ảnh đó bị loại. Mỗi kết quả là một bước trong lịch sử, có thể làm tiếp từ bất kỳ bước nào. Cách này cần Codex CLI trên máy chạy `npm run dev` hoặc `npm run preview` và
 một lần đăng nhập ChatGPT (có nút ngay trong app); cầu nối là `server/openai.ts`, chỉ nhận yêu cầu từ chính
 trang này trên cùng máy. Bản đưa lên hosting và app Android chỉ có cách "Trên máy".
 

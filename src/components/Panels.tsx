@@ -96,7 +96,7 @@ export const Panels = memo(function Panels() {
       <ScopeDock />
       <div className="tabs" role="tablist" aria-label="Công cụ">
         {tabs.map(({ id, label, icon: Icon }) => (
-          <button key={id} role="tab" aria-selected={shown === id && (!collapsed || (id === 'heal' && brushing))} onClick={() => pick(id)}>
+          <button key={id} role="tab" title={label} aria-selected={shown === id && (!collapsed || (id === 'heal' && brushing))} onClick={() => pick(id)}>
             <Icon size={19} aria-hidden />
             {label}
           </button>
