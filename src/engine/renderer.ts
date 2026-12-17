@@ -1,0 +1,558 @@
+import type { Analysis } from './analyze';
+import { RETOUCH_GROUPS, keysOf, type Edit, type Heal, type ParamKey, type Params, type Point } from './edit';
+import {
+  HEAL_RING,
+  MAX_WARPS,
+  buildWarps,
+  curveTable,
+  hslUniform,
+  outputSize,
+  outputToSource,
+  outputToSourceMatrix,
+  rimWeights,
+  warpPoint,
+} from './math';
+import { BLUR, COLOR, FINAL, HEAL, HEAL_RIM, RETOUCH, VERTEX, WARP } from './shaders';
+
+interface Texture {
+  tex: WebGLTexture;
+  w: number;
+  h: number;
+}
+interface Target extends Texture {
+  fbo: WebGLFramebuffer;
+  half: boolean;
+}
+/** RGB pixels as half floats, for sources with more than 8 bits per channel. */
+export interface DeepImage {
+  width: number;
+  height: number;
+  half: Uint16Array;
+}
+/** RGBA bytes read back from the GPU. */
+export interface Frame {
+  data: Uint8Array;
+  w: number;
+  h: number;
+}
+type UniformValue = number | boolean | number[] | Float32Array | Texture;
+
+/** Above this size intermediates drop to 8 bits so a full resolution export fits in GPU memory. */
+const HALF_FLOAT_MAX_PIXELS = 14e6;
+const RETOUCH_KEYS = keysOf(...RETOUCH_GROUPS).filter((k) => k !== 'texture');
+const CHANNEL = { skin: [1, 0, 0, 0], person: [0, 0, 1, 0], none: [0, 0, 0, 0] };
+
+class Program {
+  private program: WebGLProgram;
+  private locations = new Map<string, WebGLUniformLocation | null>();
+  private types = new Map<string, number>();
+
+  constructor(
+    private gl: WebGL2RenderingContext,
+    fragment: string,
+  ) {
+    const compile = (type: number, source: string) => {
+      const shader = gl.createShader(type)!;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+        throw new Error(`Shader: ${gl.getShaderInfoLog(shader)}`);
+      }
+      return shader;
+    };
+    this.program = gl.createProgram()!;
+    gl.attachShader(this.program, compile(gl.VERTEX_SHADER, VERTEX));
+    gl.attachShader(this.program, compile(gl.FRAGMENT_SHADER, fragment));
+    gl.linkProgram(this.program);
+    if (!gl.getProgramParameter(this.program, gl.LINK_STATUS) && !gl.isContextLost()) {
+      throw new Error(`Program: ${gl.getProgramInfoLog(this.program)}`);
+    }
+    const count = gl.getProgramParameter(this.program, gl.ACTIVE_UNIFORMS) ?? 0;
+    for (let i = 0; i < count; i++) {
+      const info = gl.getActiveUniform(this.program, i)!;
+      const name = info.name.replace('[0]', '');
+      this.locations.set(name, gl.getUniformLocation(this.program, info.name));
+      this.types.set(name, info.type);
+    }
+  }
+
+  draw(target: Target | null, w: number, h: number, uniforms: Record<string, UniformValue>) {
+    const { gl } = this;
+    gl.useProgram(this.program);
+    let unit = 0;
+    for (const [name, value] of Object.entries(uniforms)) {
+      const loc = this.locations.get(name);
+      if (!loc) continue;
+      if (typeof value === 'object' && 'tex' in value) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, value.tex);
+        gl.uniform1i(loc, unit++);
+        continue;
+      }
+      const list = typeof value === 'object' ? value : [Number(value)];
+      switch (this.types.get(name)) {
+        case gl.FLOAT:
+          gl.uniform1fv(loc, list);
+          break;
+        case gl.FLOAT_VEC2:
+          gl.uniform2fv(loc, list);
+          break;
+        case gl.FLOAT_VEC3:
+          gl.uniform3fv(loc, list);
+          break;
+        case gl.FLOAT_VEC4:
+          gl.uniform4fv(loc, list);
+          break;
+        case gl.FLOAT_MAT3:
+          gl.uniformMatrix3fv(loc, false, list);
+          break;
+        default:
+          gl.uniform1i(loc, Number(list[0]));
+      }
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target?.fbo ?? null);
+    gl.viewport(0, 0, w, h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+}
+
+const hexToRgb = (hex: string) =>
+  [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+
+/** Renders one photo at a time. Expensive stages are cached until their inputs change. */
+export class Renderer {
+  readonly maxSize: number;
+  private gl: WebGL2RenderingContext;
+  private programs: Record<'blur' | 'rim' | 'heal' | 'retouch' | 'warp' | 'color' | 'final', Program>;
+  private targets = new Map<string, Target>();
+  private blank: Texture;
+  private curve: Texture;
+  private source: Texture | null = null;
+  private graded: Texture | null = null;
+  private maskA: Texture | null = null;
+  private maskB: Texture | null = null;
+  private maskC: Texture | null = null;
+  private background: { texture: Texture; bitmap: ImageBitmap } | null = null;
+  private analysis: Analysis | null = null;
+  private halfFloat: boolean;
+  private skinReady = false;
+  private deepSource = false;
+  /** Strokes already drawn into the `healed` target; `version` changes with its contents. */
+  private healed: { done: Heal[]; version: number } = { done: [], version: 0 };
+  private keys = { retouch: '', warp: '', local: '', bg: '' };
+
+  constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
+    const gl = canvas.getContext('webgl2', {
+      alpha: true,
+      premultipliedAlpha: false,
+      antialias: false,
+      powerPreference: 'high-performance',
+    }) as WebGL2RenderingContext | null;
+    if (!gl) throw new Error('Trình duyệt không hỗ trợ WebGL2. Hãy dùng Chrome, Edge hoặc Firefox mới.');
+    this.gl = gl;
+    this.halfFloat = !!gl.getExtension('EXT_color_buffer_float');
+    this.maxSize = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 12000);
+    gl.bindVertexArray(gl.createVertexArray());
+    gl.disable(gl.BLEND);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    this.programs = {
+      blur: new Program(gl, BLUR),
+      rim: new Program(gl, HEAL_RIM),
+      heal: new Program(gl, HEAL),
+      retouch: new Program(gl, RETOUCH),
+      warp: new Program(gl, WARP),
+      color: new Program(gl, COLOR),
+      final: new Program(gl, FINAL),
+    };
+    this.blank = this.dataTexture(1, 1, new Uint8Array(4));
+    this.curve = this.texture(256, 1);
+  }
+
+  get size(): [number, number] | null {
+    return this.source && [this.source.w, this.source.h];
+  }
+
+  setSource(image: ImageBitmap | DeepImage) {
+    const { gl } = this;
+    const { width, height } = image;
+    if (this.source) gl.deleteTexture(this.source.tex);
+    this.graded = null;
+    this.source = this.texture(width, height);
+    this.healed.done = [];
+    this.deepSource = 'half' in image;
+    if ('half' in image) {
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGB16F, width, height);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGB, gl.HALF_FLOAT, image.half);
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    }
+    this.setAnalysis(null);
+  }
+
+  setAnalysis(analysis: Analysis | null) {
+    for (const mask of [this.maskA, this.maskB, this.maskC]) {
+      if (mask) this.gl.deleteTexture(mask.tex);
+    }
+    this.analysis = analysis;
+    this.maskA = analysis && this.dataTexture(analysis.w, analysis.h, analysis.maskA);
+    this.maskB = analysis && this.dataTexture(analysis.w, analysis.h, analysis.maskB);
+    this.maskC = analysis && this.dataTexture(analysis.w, analysis.h, analysis.maskC);
+    this.skinReady = false;
+    this.keys = { retouch: '', warp: '', local: '', bg: '' };
+  }
+
+  setBackground(bitmap: ImageBitmap | null) {
+    if (this.background?.bitmap === bitmap) return;
+    if (this.background) this.gl.deleteTexture(this.background.texture.tex);
+    this.background = null;
+    if (!bitmap) return;
+    const { gl } = this;
+    const texture = this.texture(bitmap.width, bitmap.height);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+    this.background = { texture, bitmap };
+  }
+
+  /** `split` is the share of the width, from the left, that shows the original. */
+  render(edit: Edit, split = 0) {
+    const src = this.source;
+    if (!src) return;
+    const { gl } = this;
+    const [outW, outH] = outputSize(src.w, src.h, edit.crop);
+    if (this.canvas.width !== outW || this.canvas.height !== outH) {
+      this.canvas.width = outW;
+      this.canvas.height = outH;
+    }
+
+    const long = Math.max(src.w, src.h);
+    const aspect = [src.w / long, src.h / long];
+    const retouched = this.retouch(this.heal(src, edit.heals), edit, aspect);
+    const { image, mask } = this.warp(retouched, edit.params, aspect);
+    const graded = this.grade(image, mask, edit, aspect);
+
+    this.graded = graded;
+    this.finish(null, outW, outH, edit, split);
+    if (gl.isContextLost()) {
+      throw new Error('GPU hết bộ nhớ. Hãy tải lại trang hoặc xuất ảnh ở kích thước nhỏ hơn.');
+    }
+  }
+
+  /**
+   * A small copy of the frame last drawn by `render`, for the scopes. Pass the same edit.
+   * `split` 0 reads the edited photo, 1 the original. Rows run bottom to top.
+   */
+  sample(edit: Edit, split: 0 | 1, long = 320): Frame | null {
+    const src = this.source;
+    if (!src || !this.graded) return null;
+    const { gl } = this;
+    const [outW, outH] = outputSize(src.w, src.h, edit.crop);
+    const k = Math.min(1, long / Math.max(outW, outH));
+    const w = Math.max(1, Math.round(outW * k));
+    const h = Math.max(1, Math.round(outH * k));
+    this.finish(this.target('scope', w, h, false), w, h, edit, split);
+    const data = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    return gl.isContextLost() ? null : { data, w, h };
+  }
+
+  private finish(target: Target | null, w: number, h: number, edit: Edit, split: number) {
+    const src = this.source!;
+    const { params } = edit;
+    const [outW, outH] = outputSize(src.w, src.h, edit.crop);
+    const grain = 900 * Math.max(edit.crop.w, edit.crop.h);
+    this.programs.final.draw(target, w, h, {
+      u_img: this.graded!,
+      u_src: src,
+      u_matrix: outputToSourceMatrix(src.w, src.h, edit.crop),
+      u_grainSize: [(grain * outW) / Math.max(outW, outH), (grain * outH) / Math.max(outW, outH)],
+      u_vignette: params.vignette / 100,
+      u_grain: params.grain / 100,
+      u_split: split,
+    });
+  }
+
+  /** The photo position, in units of its long side, shown at (u, v) of the last kind of render. */
+  locate({ crop, params }: Edit, u: number, v: number): Point | null {
+    const src = this.source;
+    if (!src) return null;
+    const long = Math.max(src.w, src.h);
+    const [x, y] = outputToSource(u, v, src.w, src.h, crop);
+    const warps = this.analysis ? buildWarps(this.analysis.faces, params) : [];
+    return warpPoint([(x * src.w) / long, (y * src.h) / long], warps);
+  }
+
+  /** Frees GPU memory but keeps the compiled programs. */
+  release() {
+    const { gl } = this;
+    for (const t of this.targets.values()) {
+      gl.deleteTexture(t.tex);
+      gl.deleteFramebuffer(t.fbo);
+    }
+    this.targets.clear();
+    this.healed.done = [];
+    if (this.source) gl.deleteTexture(this.source.tex);
+    this.source = null;
+    this.graded = null;
+    this.setAnalysis(null);
+    this.setBackground(null);
+    this.canvas.width = this.canvas.height = 1;
+  }
+
+  destroy() {
+    this.release();
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+
+  // -------------------------------------------------------------- stages
+
+  private heal(src: Texture, heals: Heal[]): Texture {
+    const { gl, healed, programs } = this;
+    const { done } = healed;
+    if (heals === done) return done.length ? this.targets.get('healed')! : src;
+    healed.done = heals;
+    healed.version++;
+    this.skinReady = false;
+    if (!heals.length) return src;
+
+    const { w, h } = src;
+    const long = Math.max(w, h);
+    const size = [w, h];
+    // A RAW source must not lose its extra bits here, however large it is.
+    const out = this.target('healed', w, h, this.deepSource ? 'always' : true);
+    // A new stroke only adds to the picture; anything else starts again from the photo.
+    const added = done.length > 0 && done.every((s, i) => s === heals[i]);
+    if (!added) programs.warp.draw(out, w, h, { u_img: src, u_aspect: [1, 1], u_count: 0 });
+
+    for (const stroke of added ? heals.slice(done.length) : heals) {
+      const radius = Math.max(stroke.r * long, 1);
+      stroke.dabs.forEach((dab, i) => {
+        const centre = [dab.x * long, dab.y * long];
+        // Whole pixels keep the copied skin as sharp as the original.
+        const shift = [dab.sx - dab.x, dab.sy - dab.y].map((d) => Math.round(d * long));
+        const x0 = Math.max(0, Math.floor(centre[0] - radius));
+        const y0 = Math.max(0, Math.floor(centre[1] - radius));
+        const bw = Math.min(w, Math.ceil(centre[0] + radius)) - x0;
+        const bh = Math.min(h, Math.ceil(centre[1] + radius)) - y0;
+        if (bw <= 0 || bh <= 0) return;
+        const rim = this.target('rim', HEAL_RING, 1);
+        const shared = { u_img: out, u_size: size, u_centre: centre, u_shift: shift, u_radius: radius };
+        programs.rim.draw(rim, HEAL_RING, 1, shared);
+        const side = 2 ** Math.ceil(Math.log2(Math.max(bw, bh)));
+        const patch = this.target('patch', side, side, this.deepSource ? 'always' : true);
+        programs.heal.draw(patch, bw, bh, {
+          ...shared,
+          u_rim: rim,
+          u_origin: [x0, y0],
+          u_weight: rimWeights(stroke, i),
+        });
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, patch.fbo);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, out.fbo);
+        gl.blitFramebuffer(0, 0, bw, bh, x0, y0, x0 + bw, y0 + bh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      });
+    }
+    return out;
+  }
+
+  private retouch(src: Texture, { params, makeup }: Edit, aspect: number[]): Texture {
+    const { maskA, maskB, maskC } = this;
+    if (!maskA || !maskB || !maskC || !this.analysis || !RETOUCH_KEYS.some((k) => params[k])) {
+      this.keys.retouch = `source|${this.healed.version}`;
+      return src;
+    }
+    const face = this.analysis.faceWidth;
+    const long = Math.max(src.w, src.h);
+    const [fineSigma, midSigma, broadSigma] = [0.007 * face, 0.035 * face, 0.16 * face];
+    // Blurred layers hold no fine detail, so they can be stored at a lower resolution.
+    const scale = Math.min(1, 2.5 / (fineSigma * long));
+    const size = (max: number) => {
+      const k = Math.min(scale, max / long);
+      return [Math.max(1, Math.round(src.w * k)), Math.max(1, Math.round(src.h * k))];
+    };
+    if (!this.skinReady) {
+      const skin = { channel: CHANNEL.skin, scale: 1, bias: 0, mask: maskA };
+      const fine = this.blur('fine', src, size(1e9), fineSigma, aspect, { ...skin, range: 0.12 });
+      const mid = this.blur('mid', fine, size(1400), midSigma, aspect, { ...skin, range: 0.16 });
+      this.blur('broad', mid, size(400), broadSigma, aspect, { ...skin, range: 0 });
+      this.skinReady = true;
+    }
+    const out = this.target('retouched', src.w, src.h);
+    const keys = keysOf(...RETOUCH_GROUPS);
+    const key = [this.healed.version, ...keys.map((k) => params[k]), ...Object.values(makeup)].join();
+    if (key !== this.keys.retouch) {
+      this.programs.retouch.draw(out, out.w, out.h, {
+        u_img: src,
+        u_fine: this.targets.get('fine')!,
+        u_mid: this.targets.get('mid')!,
+        u_broad: this.targets.get('broad')!,
+        u_maskA: maskA,
+        u_maskB: maskB,
+        u_maskC: maskC,
+        u_eyeStep: [(0.012 * face) / aspect[0], (0.012 * face) / aspect[1]],
+        ...this.percent(params, keys),
+        u_lipColor: hexToRgb(makeup.lip),
+        u_blushColor: hexToRgb(makeup.blush),
+        u_shadowColor: hexToRgb(makeup.shadow),
+        u_lensColor: hexToRgb(makeup.lens),
+        u_hairTint: hexToRgb(makeup.hair),
+      });
+      this.keys.retouch = key;
+    }
+    return out;
+  }
+
+  private warp(image: Texture, params: Params, aspect: number[]) {
+    const warps = this.analysis ? buildWarps(this.analysis.faces, params) : [];
+    const mask = this.maskB ?? this.blank;
+    const key = `${this.keys.retouch}|${keysOf('shape').map((k) => params[k])}`;
+    const fresh = key === this.keys.warp;
+    this.keys.warp = key;
+    if (!warps.length) return { image, mask };
+
+    const out = this.target('warped', image.w, image.h);
+    const outMask = this.target('warpedMask', mask.w, mask.h);
+    if (!fresh) {
+      const a = new Float32Array(MAX_WARPS * 4);
+      const b = new Float32Array(MAX_WARPS * 2);
+      warps.forEach((w, i) => {
+        a.set([w.x, w.y, w.radius, w.scale], i * 4);
+        b.set([w.dx, w.dy], i * 2);
+      });
+      const shared = { u_aspect: aspect, u_count: warps.length, u_warpA: a, u_warpB: b };
+      this.programs.warp.draw(out, out.w, out.h, { u_img: image, ...shared });
+      this.programs.warp.draw(outMask, outMask.w, outMask.h, { u_img: mask, ...shared });
+    }
+    return { image: out, mask: outMask };
+  }
+
+  private grade(image: Texture, mask: Texture, edit: Edit, aspect: number[]): Texture {
+    const { gl } = this;
+    const { params, bg } = edit;
+    const look = edit.look ?? null; // edits saved before colour cloning have none
+    const long = Math.max(image.w, image.h);
+    const small = (max: number) => {
+      const k = Math.min(1, max / long);
+      return [Math.max(1, Math.round(image.w * k)), Math.max(1, Math.round(image.h * k))];
+    };
+
+    if (this.keys.local !== this.keys.warp) {
+      this.blur('local', image, small(512), 0.018, aspect);
+      this.keys.local = this.keys.warp;
+    }
+    const hasMask = !!this.maskB;
+    // Also needed when replacing the background, to clean its colour out of the edges.
+    const bgSigma = bg.mode === 'blur' ? 0.002 + bg.blur * 0.0003 : 0.008;
+    const bgKey = `${this.keys.warp}|${bgSigma}`;
+    if (hasMask && bg.mode !== 'none' && this.keys.bg !== bgKey) {
+      const away = { mask, channel: CHANNEL.person, scale: -1, bias: 1, range: 0 };
+      this.blur('bgBlur', image, small(768), bgSigma, aspect, away);
+      this.keys.bg = bgKey;
+    }
+
+    const table = curveTable(edit.curve);
+    const bytes = new Uint8Array(256 * 4);
+    table.forEach((v, i) => bytes.fill(Math.round(v * 255), i * 4, i * 4 + 4));
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.curve.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+
+    const hsl = hslUniform(params);
+    const modes = { none: 0, blur: 1, color: 2, image: this.background ? 3 : 0, transparent: 4 };
+    const picture = this.background?.texture ?? this.blank;
+    const ratio = image.w / image.h / (picture.w / picture.h);
+    const px = Math.max(1, long / 2560);
+    const out = this.target('graded', image.w, image.h);
+    this.programs.color.draw(out, out.w, out.h, {
+      u_img: image,
+      u_local: this.targets.get('local')!,
+      u_bgBlur: this.targets.get('bgBlur') ?? this.blank,
+      u_maskB: mask,
+      u_bgImage: picture,
+      u_curve: this.curve,
+      u_sharpStep: [px / image.w, px / image.h],
+      u_useHsl: hsl.some(Boolean),
+      u_hsl: hsl,
+      u_bgMode: hasMask ? modes[bg.mode] : 0,
+      u_bgColor: hexToRgb(bg.color),
+      u_bgCover: ratio > 1 ? [1, 1 / ratio] : [ratio, 1],
+      ...this.percent(params, keysOf('light', 'color', 'effects')),
+      u_look: look ? params.lookAmount / 100 : 0,
+      u_lookFrom: look?.from ?? [0, 0, 0],
+      u_lookScale: look?.scale ?? [1, 1, 1],
+      u_lookTo: look?.to ?? [0, 0, 0],
+      u_shadowHue: params.shadowHue / 360,
+      u_highHue: params.highHue / 360,
+    });
+    return out;
+  }
+
+  // -------------------------------------------------------------- helpers
+
+  private percent(params: Params, keys: ParamKey[]) {
+    return Object.fromEntries(keys.map((k) => [`u_${k}`, params[k] / 100]));
+  }
+
+  private blur(
+    name: string,
+    input: Texture,
+    [w, h]: number[],
+    sigma: number,
+    aspect: number[],
+    follow?: { mask: Texture; channel: number[]; scale: number; bias: number; range: number },
+  ): Target {
+    const step = (3 * sigma) / 16;
+    const uniforms = {
+      u_mask: follow?.mask ?? this.blank,
+      u_channel: follow?.channel ?? CHANNEL.none,
+      u_maskScale: follow?.scale ?? 0,
+      u_maskBias: follow?.bias ?? 1,
+      u_range: follow?.range ?? 0,
+    };
+    const half = this.target(`${name}-h`, w, h);
+    const out = this.target(name, w, h);
+    const { blur } = this.programs;
+    blur.draw(half, w, h, { ...uniforms, u_img: input, u_step: [step / aspect[0], 0] });
+    blur.draw(out, w, h, { ...uniforms, u_img: half, u_step: [0, step / aspect[1]] });
+    return out;
+  }
+
+  private texture(w: number, h: number): Texture {
+    const { gl } = this;
+    const tex = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) {
+      gl.texParameteri(gl.TEXTURE_2D, axis, gl.CLAMP_TO_EDGE);
+    }
+    for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) {
+      gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR);
+    }
+    return { tex, w, h };
+  }
+
+  private dataTexture(w: number, h: number, data: Uint8Array): Texture {
+    const { gl } = this;
+    const texture = this.texture(w, h);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    return texture;
+  }
+
+  private target(name: string, w: number, h: number, float: boolean | 'always' = true): Target {
+    const { gl } = this;
+    const half =
+      !!float && this.halfFloat && (float === 'always' || w * h <= HALF_FLOAT_MAX_PIXELS);
+    const old = this.targets.get(name);
+    if (old && old.w === w && old.h === h && old.half === half) return old;
+    if (old) {
+      gl.deleteTexture(old.tex);
+      gl.deleteFramebuffer(old.fbo);
+    }
+    const texture = this.texture(w, h);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, half ? gl.RGBA16F : gl.RGBA8, w, h);
+    const fbo = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture.tex, 0);
+    const target = { ...texture, fbo, half };
+    this.targets.set(name, target);
+    return target;
+  }
+}

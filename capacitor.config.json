@@ -1,0 +1,8 @@
+{
+  "appId": "com.editphoto.app",
+  "appName": "EditPhoto",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#070808"
+  }
+}

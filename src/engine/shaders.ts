@@ -1,0 +1,403 @@
+// Texture row 0 is the top of the photo, so v_uv has its origin at the top-left everywhere
+// except the final pass, which flips once for the canvas.
+import { HEAL_RING, MAX_WARPS } from './math';
+
+export const VERTEX = `#version 300 es
+out vec2 v_uv;
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  v_uv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const HEAD = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 o;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+float luma(vec3 c) { return dot(c, LUMA); }
+`;
+
+// Mask textures:
+//   u_maskA  r skin   g under-eye  b inside of mouth  a eyes
+//   u_maskB  r lips   g cheeks     b person           a unused
+//   u_maskC  r iris   g eyelids    b eyebrows         a hair
+
+/** How much brighter and redder the rim of a blemish is than the rim of the skin covering it. */
+export const HEAL_RIM = `${HEAD}
+uniform sampler2D u_img;
+uniform vec2 u_size, u_centre, u_shift; // pixels
+uniform float u_radius;
+void main() {
+  float a = floor(gl_FragCoord.x) * ${((2 * Math.PI) / HEAL_RING).toFixed(8)};
+  vec2 p = u_centre + u_radius * vec2(cos(a), sin(a));
+  vec3 sum = vec3(0.0);
+  // Averaged over a small neighbourhood so single pores and noise do not streak inwards.
+  for (int i = 0; i < 9; i++) {
+    vec2 q = p + vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * max(u_radius * 0.08, 0.5);
+    sum += texture(u_img, q / u_size).rgb - texture(u_img, (q + u_shift) / u_size).rgb;
+  }
+  o = vec4(sum / 9.0, 1.0);
+}`;
+
+/**
+ * Covers a disc with skin from elsewhere. The rim differences are spread over the disc with the
+ * Poisson kernel, the exact solution of seamless cloning on a disc.
+ */
+export const HEAL = `${HEAD}
+uniform sampler2D u_img, u_rim;
+uniform vec2 u_size, u_origin, u_centre, u_shift; // pixels
+uniform float u_radius;
+uniform float u_weight[${HEAL_RING}];
+void main() {
+  vec2 p = u_origin + gl_FragCoord.xy;
+  vec3 old = texture(u_img, p / u_size).rgb;
+  vec2 d = (p - u_centre) / u_radius;
+  float rho = length(d);
+  if (rho >= 1.0) { o = vec4(old, 1.0); return; }
+  vec2 k = d * min(1.0, 0.85 / max(rho, 1e-4)); // wider than the gaps between rim samples
+  vec3 sum = vec3(0.0);
+  float total = 0.0;
+  for (int i = 0; i < ${HEAL_RING}; i++) {
+    float a = float(i) * ${((2 * Math.PI) / HEAL_RING).toFixed(8)};
+    vec2 e = vec2(cos(a), sin(a)) - k;
+    float w = max(u_weight[i], 0.0001) / dot(e, e);
+    sum += texelFetch(u_rim, ivec2(i, 0), 0).rgb * w;
+    total += w;
+  }
+  vec3 healed = texture(u_img, (p + u_shift) / u_size).rgb + sum / total;
+  o = vec4(mix(clamp(healed, 0.0, 1.0), old, smoothstep(0.82, 1.0, rho)), 1.0);
+}`;
+
+/** One direction of a Gaussian that can respect tonal edges and stay inside a mask. */
+export const BLUR = `${HEAD}
+uniform sampler2D u_img, u_mask;
+uniform vec2 u_step;
+uniform float u_range;      // 0 = plain Gaussian
+uniform vec4 u_channel;     // which channel of the mask to follow
+uniform float u_maskBias;   // mask weight is dot(mask, channel) * scale + bias
+uniform float u_maskScale;
+void main() {
+  vec4 centre = texture(u_img, v_uv);
+  vec3 sum = vec3(0.0);
+  float total = 0.0;
+  for (int i = -16; i <= 16; i++) {
+    float t = float(i) / 16.0;
+    vec2 uv = v_uv + u_step * float(i);
+    vec3 s = texture(u_img, uv).rgb;
+    float w = exp(-4.5 * t * t);
+    w *= max(dot(texture(u_mask, uv), u_channel) * u_maskScale + u_maskBias, 0.0005);
+    if (u_range > 0.0) {
+      float d = luma(s - centre.rgb);
+      w *= exp(-d * d / (2.0 * u_range * u_range));
+    }
+    sum += s * w;
+    total += w;
+  }
+  o = vec4(sum / total, 1.0);
+}`;
+
+/** Frequency separation retouching: fine = pores, mid = blotches, broad = face shading. */
+export const RETOUCH = `${HEAD}
+uniform sampler2D u_img, u_fine, u_mid, u_broad, u_maskA, u_maskB;
+uniform vec2 u_eyeStep;
+uniform float u_smooth, u_texture, u_blemish, u_evenTone, u_shine, u_whiten, u_skinWarm;
+uniform float u_darkCircle, u_eyeBright, u_eyeClarity, u_teeth;
+uniform sampler2D u_maskC;
+uniform float u_lips, u_blush, u_eyeShadow, u_brows, u_lens, u_hairColor;
+uniform vec3 u_lipColor, u_blushColor, u_shadowColor, u_lensColor, u_hairTint;
+
+/** The colour at a given brightness, as a dye would leave it. */
+vec3 dye(vec3 colour, float l) {
+  float k = l / max(luma(colour), 0.08);
+  // A dark dye on a light base stays dark: it may not glow far past its own colour.
+  vec3 d = colour * min(k, 1.0 + 0.6 * smoothstep(1.0, 3.0, k));
+  return d + max(l - luma(d), 0.0) * 0.3;
+}
+
+vec3 softLight(vec3 a, vec3 b) {
+  return mix(2.0 * a * b + a * a * (1.0 - 2.0 * b),
+             2.0 * a * (1.0 - b) + sqrt(max(a, 0.0)) * (2.0 * b - 1.0), step(0.5, b));
+}
+
+void main() {
+  vec3 src = texture(u_img, v_uv).rgb;
+  vec4 a = texture(u_maskA, v_uv);
+  vec4 b = texture(u_maskB, v_uv);
+  vec3 col = src;
+
+  if (a.r > 0.004 || a.g > 0.004) {
+    vec3 s = texture(u_fine, v_uv).rgb;
+    vec3 m = texture(u_mid, v_uv).rgb;
+    vec3 broad = texture(u_broad, v_uv).rgb;
+    vec3 fine = src - s;
+
+    vec3 base = m + (s - m) * (1.0 - 0.92 * u_smooth);
+    vec3 detail = fine * mix(1.0, u_texture, u_smooth);
+
+    // A blemish is darker or redder than the skin around it.
+    float dark = luma(m) - luma(src);
+    float red = (src.r - src.g) - (m.r - m.g);
+    float spot = smoothstep(0.012, 0.06, max(dark, red * 1.2)) * u_blemish;
+    base = mix(base, m, spot);
+    detail *= 1.0 - 0.85 * spot;
+
+    vec3 chromaTarget = broad - luma(broad);
+    vec3 chroma = base - luma(base);
+    base += (chromaTarget - chroma) * u_evenTone * 0.7;
+    base += (luma(broad) - luma(base)) * u_evenTone * 0.18;
+
+    float glare = max(luma(base) - luma(broad) - 0.05, 0.0);
+    base -= glare * 0.75 * u_shine;
+    base += chromaTarget * smoothstep(0.0, 0.2, glare) * 0.35 * u_shine;
+
+    vec3 skin = clamp(base + detail, 0.0, 1.0);
+    skin = 1.0 - pow(1.0 - skin, vec3(1.0 + 0.55 * u_whiten));
+    skin = mix(skin, vec3(luma(skin)), 0.12 * u_whiten);
+    skin += vec3(0.035, 0.004, -0.04) * u_skinWarm * smoothstep(0.0, 0.3, luma(skin));
+    col = mix(col, skin, a.r);
+
+    float lift = max(luma(broad) - luma(m), 0.0);
+    vec3 under = col + lift * 0.75 + 0.015;
+    under += (chromaTarget - (under - luma(under))) * 0.5;
+    col = mix(col, under, a.g * u_darkCircle);
+  }
+
+  if (a.a > 0.004) {
+    vec3 around = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+      float t = float(i) * 0.785398;
+      around += texture(u_img, v_uv + vec2(cos(t), sin(t)) * u_eyeStep).rgb;
+    }
+    vec3 eye = col + (src - around / 8.0) * 1.1 * u_eyeClarity;
+    eye = 1.0 - pow(1.0 - clamp(eye, 0.0, 1.0), vec3(1.0 + 0.7 * u_eyeBright));
+    col = mix(col, eye, a.a);
+  }
+
+  if (a.b > 0.004) {
+    float l = luma(col);
+    float hi = max(col.r, max(col.g, col.b));
+    float sat = (hi - min(col.r, min(col.g, col.b))) / max(hi, 0.001);
+    float tooth = smoothstep(0.22, 0.42, l) * (1.0 - smoothstep(0.38, 0.6, sat)) * a.b * u_teeth;
+    vec3 white = mix(vec3(l), col, 0.35);
+    white = 1.0 - pow(1.0 - clamp(white, 0.0, 1.0), vec3(1.25));
+    col = mix(col, white, tooth);
+  }
+
+  vec4 c = texture(u_maskC, v_uv);
+  col = clamp(col, 0.0, 1.0);
+
+  // Lipstick is part stain, which keeps the texture, and part pigment, which gives dark
+  // and pale shades their real colour.
+  vec3 lip = mix(softLight(col, u_lipColor), u_lipColor * (0.42 + 0.95 * luma(col)), 0.45);
+  lip = mix(vec3(luma(lip)), lip, 1.1);
+  col = mix(col, clamp(lip, 0.0, 1.0), b.r * u_lips * 0.9);
+
+  vec3 cheek = softLight(col, u_blushColor);
+  col = mix(col, cheek, b.g * a.r * u_blush * 0.6);
+
+  vec3 shadow = mix(softLight(col, u_shadowColor), col * mix(vec3(1.0), u_shadowColor * 1.25, 0.85), 0.5);
+  col = mix(col, clamp(shadow, 0.0, 1.0), c.g * u_eyeShadow * 0.75);
+
+  // Only the hairs are darkened, not the skin between them.
+  float hairs = 1.0 - smoothstep(0.25, 0.7, luma(col));
+  col = mix(col, col * col * 0.85, c.b * u_brows * (0.35 + 0.65 * hairs));
+
+  if (c.r > 0.004 && u_lens > 0.0) {
+    float l = luma(col);
+    // The iris pattern is kept as brightness; catchlights stay white.
+    vec3 lens = dye(u_lensColor, pow(l, 0.8) * 1.25 + 0.03);
+    lens = mix(lens, softLight(col, u_lensColor), 0.3);
+    float glint = smoothstep(0.7, 0.92, l);
+    col = mix(col, clamp(lens, 0.0, 1.0), c.r * u_lens * (1.0 - glint) * 0.9);
+  }
+
+  if (c.a > 0.004 && u_hairColor > 0.0) {
+    float l = luma(col);
+    // Pale dyes lift dark hair, the way bleaching does, before the colour goes on.
+    float lift = clamp(luma(u_hairTint) - 0.22, 0.0, 0.6);
+    vec3 dyed = dye(u_hairTint, pow(l, 1.0 - 0.85 * lift) * (1.0 + 0.6 * lift));
+    dyed = mix(dyed, softLight(col, u_hairTint), 0.2);
+    col = mix(col, clamp(dyed, 0.0, 1.0), smoothstep(0.1, 0.9, c.a) * u_hairColor);
+  }
+
+  o = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+
+/** Moves pixels around faces. Coordinates are in units of the long side. */
+export const WARP = `${HEAD}
+uniform sampler2D u_img;
+uniform vec2 u_aspect;
+uniform int u_count;
+uniform vec4 u_warpA[${MAX_WARPS}]; // centre.xy, radius, scale
+uniform vec2 u_warpB[${MAX_WARPS}]; // direction
+void main() {
+  vec2 p = v_uv * u_aspect;
+  vec2 q = p;
+  for (int i = 0; i < u_count; i++) {
+    vec2 d = p - u_warpA[i].xy;
+    float f = 1.0 - dot(d, d) / (u_warpA[i].z * u_warpA[i].z);
+    if (f <= 0.0) continue;
+    f *= f;
+    q -= u_warpB[i] * f + d * u_warpA[i].w * f;
+  }
+  o = texture(u_img, q / u_aspect);
+}`;
+
+export const COLOR = `${HEAD}
+uniform sampler2D u_img, u_local, u_bgBlur, u_maskB, u_bgImage, u_curve;
+uniform vec2 u_sharpStep;
+uniform float u_exposure, u_contrast, u_highlights, u_shadows, u_whites, u_blacks;
+uniform float u_temp, u_tint, u_vibrance, u_saturation, u_clarity, u_sharpen, u_fade;
+uniform float u_shadowHue, u_shadowTint, u_highHue, u_highTint;
+uniform bool u_useHsl;
+uniform vec3 u_hsl[8];
+uniform int u_bgMode;       // 0 none, 1 blur, 2 colour, 3 image, 4 transparent
+uniform vec3 u_bgColor;
+uniform vec2 u_bgCover;
+uniform float u_look;         // 0 off .. 1 the reference photo's colours in full
+uniform vec3 u_lookFrom, u_lookScale, u_lookTo;   // luma, blue - luma, red - luma
+const float HUES[9] = float[9](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 280.0, 320.0, 360.0);
+
+vec3 rgb2hsv(vec3 c) {
+  vec4 p = mix(vec4(c.bg, -1.0, 2.0 / 3.0), vec4(c.gb, 0.0, -1.0 / 3.0), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-6)), d / (q.x + 1e-6), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+  vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+
+// Moves the photo's own average and spread of colour onto the reference's.
+vec3 cloneLook(vec3 c) {
+  if (u_look <= 0.0) return c;
+  float y = luma(c);
+  vec3 o = (vec3(y, c.b - y, c.r - y) - u_lookFrom) * u_lookScale + u_lookTo;
+  float r = o.x + o.z;
+  float b = o.x + o.y;
+  vec3 m = vec3(r, (o.x - LUMA.r * r - LUMA.b * b) / LUMA.g, b);
+  return mix(c, clamp(m, 0.0, 1.0), u_look);
+}
+
+vec3 expose(vec3 c) {
+  vec3 lin = pow(max(c, 0.0), vec3(2.2));
+  lin *= vec3(1.0 + 0.35 * u_temp + 0.1 * u_tint, 1.0 - 0.18 * u_tint, 1.0 - 0.4 * u_temp + 0.1 * u_tint);
+  float g = exp2(u_exposure * 2.5);
+  // Brightening rolls off towards white instead of clipping; g = 1 is the identity.
+  lin = g > 1.0 ? lin * g * (1.0 + lin / g) / (1.0 + lin * g) : lin * g;
+  return pow(max(lin, 0.0), vec3(1.0 / 2.2));
+}
+
+void main() {
+  float person = smoothstep(0.25, 0.95, texture(u_maskB, v_uv).b);
+  vec3 c = texture(u_img, v_uv).rgb;
+
+  if (u_sharpen > 0.0) {
+    vec3 n = texture(u_img, v_uv + vec2(u_sharpStep.x, 0.0)).rgb
+           + texture(u_img, v_uv - vec2(u_sharpStep.x, 0.0)).rgb
+           + texture(u_img, v_uv + vec2(0.0, u_sharpStep.y)).rgb
+           + texture(u_img, v_uv - vec2(0.0, u_sharpStep.y)).rgb;
+    float d = luma(c - n * 0.25);
+    c += clamp(d * 2.2 * u_sharpen, -0.12, 0.12);
+  }
+  if (u_bgMode > 0) {
+    // Edge pixels are a blend of person and old background; solve for the person's own colour.
+    vec3 behind = texture(u_bgBlur, v_uv).rgb;
+    c = clamp((c - (1.0 - person) * behind) / max(person, 0.3), 0.0, 1.0);
+    if (u_bgMode == 1) c = mix(behind, c, person);
+  }
+
+  c = expose(cloneLook(c));
+  float local = luma(expose(cloneLook(texture(u_local, v_uv).rgb)));
+
+  float l = max(luma(c), 1e-4);
+  c += (l - local) * u_clarity * 0.7 * (1.0 - pow(abs(l * 2.0 - 1.0), 3.0));
+
+  l = clamp(luma(c), 1e-4, 1.0);
+  float target = pow(l, exp2(-u_shadows * 0.9 * (1.0 - smoothstep(0.0, 0.6, local))));
+  target = 1.0 - pow(max(1.0 - target, 0.0), exp2(u_highlights * 0.9 * smoothstep(0.35, 1.0, local)));
+  c *= target / l;
+
+  float black = -u_blacks * 0.14;
+  float white = 1.0 - u_whites * 0.2;
+  c = clamp((c - black) / (white - black), 0.0, 1.0);
+
+  vec3 s = c * c * (3.0 - 2.0 * c);
+  c = u_contrast > 0.0 ? mix(c, s, u_contrast) : mix(c, vec3(0.45), -u_contrast * 0.5);
+
+  c = vec3(texture(u_curve, vec2(c.r * 0.99609 + 0.00195, 0.5)).r,
+           texture(u_curve, vec2(c.g * 0.99609 + 0.00195, 0.5)).r,
+           texture(u_curve, vec2(c.b * 0.99609 + 0.00195, 0.5)).r);
+
+  if (u_useHsl) {
+    vec3 hsv = rgb2hsv(c);
+    float h = hsv.x * 360.0;
+    vec3 adj = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+      if (h >= HUES[i] && h <= HUES[i + 1]) {
+        adj = mix(u_hsl[i], u_hsl[(i + 1) % 8], (h - HUES[i]) / (HUES[i + 1] - HUES[i]));
+        break;
+      }
+    }
+    float chroma = smoothstep(0.03, 0.25, hsv.y);
+    hsv.x = fract(hsv.x + adj.x * chroma * 0.0833 + 1.0);
+    hsv.y = clamp(hsv.y * (1.0 + adj.y), 0.0, 1.0);
+    c = hsv2rgb(hsv);
+    c = clamp(c * exp2(adj.z * chroma * 0.9), 0.0, 1.0);
+  }
+
+  l = luma(c);
+  float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+  c = mix(vec3(l), c, max(1.0 + u_saturation + u_vibrance * (1.0 - smoothstep(0.0, 0.7, sat)) * 0.8, 0.0));
+
+  vec3 sh = hsv2rgb(vec3(u_shadowHue, 1.0, 1.0));
+  vec3 hi = hsv2rgb(vec3(u_highHue, 1.0, 1.0));
+  c += (sh - luma(sh)) * u_shadowTint * 0.22 * (1.0 - smoothstep(0.0, 0.65, l));
+  c += (hi - luma(hi)) * u_highTint * 0.22 * smoothstep(0.35, 1.0, l);
+  c = mix(c, c * 0.82 + 0.1, u_fade);
+  c = clamp(c, 0.0, 1.0);
+
+  float alpha = 1.0;
+  if (u_bgMode == 2) c = mix(u_bgColor, c, person);
+  if (u_bgMode == 3) c = mix(texture(u_bgImage, (v_uv - 0.5) * u_bgCover + 0.5).rgb, c, person);
+  if (u_bgMode == 4) alpha = person;
+  o = vec4(c, alpha);
+}`;
+
+/** Crop, rotate, vignette and grain; left of u_split shows the untouched photo. */
+export const FINAL = `${HEAD}
+uniform sampler2D u_img, u_src;
+uniform mat3 u_matrix;
+uniform vec2 u_grainSize;
+uniform float u_vignette, u_grain, u_split;
+float hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
+             mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+void main() {
+  vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);
+  vec2 src = (u_matrix * vec3(uv, 1.0)).xy;
+  if (uv.x < u_split) {
+    o = vec4(texture(u_src, src).rgb, 1.0);
+    return;
+  }
+  vec4 c = texture(u_img, src);
+  vec2 d = (uv - 0.5) * 1.41421;
+  float edge = smoothstep(0.25, 1.1, length(d));
+  c.rgb = u_vignette < 0.0 ? c.rgb * (1.0 + u_vignette * 0.85 * edge)
+                           : mix(c.rgb, vec3(1.0), u_vignette * 0.7 * edge);
+  if (u_grain > 0.0) {
+    float g = noise(uv * u_grainSize) + noise(uv * u_grainSize * 2.1 + 17.0) - 1.0;
+    c.rgb += g * u_grain * 0.16 * (1.0 - 0.6 * abs(luma(c.rgb) * 2.0 - 1.0));
+  }
+  o = clamp(c, 0.0, 1.0);
+}`;

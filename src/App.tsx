@@ -1,0 +1,175 @@
+import { Aperture, Columns2, Download, FolderOpen, Redo2, Undo2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ExportDialog } from './components/ExportDialog';
+import { Filmstrip } from './components/Filmstrip';
+import { Panels } from './components/Panels';
+import { Presets } from './components/Presets';
+import { UpdateBanner } from './components/Update';
+import { Viewer } from './components/Viewer';
+import { Welcome } from './components/Welcome';
+import { importFiles } from './media';
+import { RAW_ACCEPT } from './raw';
+import { currentPhoto, useStore } from './store';
+import { useMobile } from './useMobile';
+
+const ACCEPT = `image/jpeg,image/png,image/webp,image/avif,image/bmp,image/gif,${RAW_ACCEPT}`;
+
+const isTyping = (e: KeyboardEvent) =>
+  e.target instanceof HTMLElement &&
+  e.target.matches('input:not([type=range]):not([type=file]), select, textarea');
+
+function useShortcuts() {
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      const s = useStore.getState();
+      if (isTyping(e) || s.exporting) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      const onSlider = e.target instanceof HTMLElement && e.target.matches('input[type=range]');
+      if (mod && key === 'z') e.shiftKey ? s.redo() : s.undo();
+      else if (mod && key === 'y') s.redo();
+      else if (mod && key === 'a') s.selectAll(true);
+      else if (mod && key === 'e' && s.currentId) s.set({ exporting: true });
+      else if (!mod && key === 'b' && s.currentId) {
+        s.setBrush({ on: !(s.brush.on && s.tab === 'portrait') });
+        s.set({ tab: 'portrait' });
+      } else if (!mod && key === 'escape' && s.brush.on) s.setBrush({ on: false });
+      else if (!mod && key === '[') s.setBrush({ size: s.brush.size - 4 });
+      else if (!mod && key === ']') s.setBrush({ size: s.brush.size + 4 });
+      else if (!mod && key === '\\') s.set({ showOriginal: true });
+      else if (!mod && !onSlider && key === 'arrowleft') s.step(-1);
+      else if (!mod && !onSlider && key === 'arrowright') s.step(1);
+      else return;
+      e.preventDefault();
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.key === '\\') useStore.getState().set({ showOriginal: false });
+    };
+    // Photos live only in memory, so a stray reload would lose the session.
+    const leave = (e: BeforeUnloadEvent) => {
+      if (useStore.getState().photos.some((p) => p.past.length)) e.preventDefault();
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('beforeunload', leave);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('beforeunload', leave);
+    };
+  }, []);
+}
+
+export function App() {
+  useShortcuts();
+  const photo = useStore(currentPhoto);
+  const compare = useStore((s) => s.compare);
+  const exporting = useStore((s) => s.exporting);
+  const notice = useStore((s) => s.notice);
+  const { undo, redo, set } = useStore.getState();
+  const input = useRef<HTMLInputElement>(null);
+  const [dropping, setDropping] = useState(false);
+  const mobile = useMobile();
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => set({ notice: null }), 7000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const browse = () => input.current!.click();
+
+  return (
+    <div
+      className="app"
+      data-empty={!photo || undefined}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDropping(false);
+        void importFiles([...e.dataTransfer.files]);
+      }}
+    >
+      <header className="bar">
+        <h1>
+          <span className="logo">
+            <Aperture size={18} strokeWidth={2.25} aria-hidden />
+          </span>
+          <span className="wordmark">
+            Edit<b>Photo</b>
+          </span>
+        </h1>
+        <button onClick={browse} aria-label="Mở ảnh" title="Mở ảnh">
+          <FolderOpen size={17} aria-hidden /> <span className="label">Mở ảnh</span>
+        </button>
+        <div className="bar-name">
+          {photo && (
+            <>
+              <b>{photo.name}</b>
+              <span>
+                {photo.width} × {photo.height}
+              </span>
+            </>
+          )}
+        </div>
+        <div className="bar-group">
+          <button className="icon" disabled={!photo?.past.length} onClick={undo} aria-label="Hoàn tác" title="Hoàn tác (Ctrl+Z)">
+            <Undo2 size={17} />
+          </button>
+          <button className="icon" disabled={!photo?.future.length} onClick={redo} aria-label="Làm lại" title="Làm lại (Ctrl+Shift+Z)">
+            <Redo2 size={17} />
+          </button>
+        </div>
+        <button disabled={!photo} aria-pressed={compare} aria-label="So sánh" onClick={() => set({ compare: !compare })} title="Kéo vạch để so ảnh gốc với ảnh đã chỉnh">
+          <Columns2 size={17} aria-hidden /> <span className="label">So sánh</span>
+        </button>
+        <button className="primary" disabled={!photo} onClick={() => set({ exporting: true })} title="Xuất ảnh (Ctrl+E)">
+          <Download size={16} aria-hidden /> Xuất
+        </button>
+      </header>
+
+      <input
+        ref={input}
+        type="file"
+        accept={ACCEPT}
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = '';
+          void importFiles(files);
+        }}
+      />
+
+      {photo ? (
+        <>
+          {!mobile && <Presets />}
+          <Viewer />
+          <Panels />
+          <Filmstrip />
+        </>
+      ) : (
+        <Welcome onBrowse={browse} />
+      )}
+
+      {dropping && <div className="drop">Thả để thêm ảnh</div>}
+      {exporting && <ExportDialog />}
+      <UpdateBanner />
+      {notice && (
+        <div className="notice" role="status">
+          {notice}
+          <button className="icon" aria-label="Đóng thông báo" onClick={() => set({ notice: null })}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

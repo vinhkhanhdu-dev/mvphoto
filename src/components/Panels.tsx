@@ -1,0 +1,479 @@
+import {
+  Activity,
+  Ban,
+  Crop as CropIcon,
+  Droplets,
+  Eye,
+  Feather,
+  Film,
+  FlipHorizontal2,
+  FlipVertical2,
+  Grid3x3,
+  Image as ImageIcon,
+  ImagePlus,
+  Layers,
+  Maximize,
+  PaintBucket,
+  Pipette,
+  Rainbow,
+  RectangleHorizontal,
+  RotateCcw,
+  RotateCw,
+  ScanFace,
+  Bandage,
+  SlidersHorizontal,
+  Sparkles,
+  Spline,
+  Sun,
+  SwatchBook,
+  WandSparkles,
+  type LucideIcon,
+} from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import {
+  DEFAULT_CROP,
+  DEFAULT_EDIT,
+  HSL_COLORS,
+  LINEAR_CURVE,
+  keysOf,
+  resetGroups,
+  type BackgroundMode,
+  type HslColor,
+  type ParamGroup,
+} from '../engine/edit';
+import { centredCrop } from '../engine/math';
+import { addBackgroundImage, autoToneFor, cloneLook, getAnalysis } from '../media';
+import { BRUSH_MAX, BRUSH_MIN, currentPhoto, useEdit, useStore, type Tab } from '../store';
+import { useMobile } from '../useMobile';
+import { Choice, CurveEditor, ParamSlider, Section, SectionTabs, Slider } from './controls';
+import { MakeupSections } from './Makeup';
+import { Presets } from './Presets';
+import { AnalysisPanel, ScopeDock } from './Scopes';
+
+const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
+  { id: 'presets', label: 'Preset', icon: SwatchBook },
+  { id: 'portrait', label: 'Chân dung', icon: ScanFace },
+  { id: 'makeup', label: 'Trang điểm', icon: Sparkles },
+  { id: 'color', label: 'Màu', icon: SlidersHorizontal },
+  { id: 'background', label: 'Nền', icon: Layers },
+  { id: 'crop', label: 'Cắt', icon: CropIcon },
+  { id: 'analysis', label: 'Phân tích', icon: Activity },
+];
+
+export function Panels() {
+  const tab = useStore((s) => s.tab);
+  const set = useStore((s) => s.set);
+  const mobile = useMobile();
+  // A phone starts with the tools folded away: the photo comes first.
+  const [open, setOpen] = useState(false);
+  const [chips, setChips] = useState<HTMLElement | null>(null);
+  const [picked, setPicked] = useState<Partial<Record<Tab, string>>>({});
+  // On a wide screen the presets have a column of their own.
+  const tabs = mobile ? TABS : TABS.filter((t) => t.id !== 'presets');
+  const shown = tabs.some((t) => t.id === tab) ? tab : 'portrait';
+  const pick = (id: Tab) => {
+    // On a phone, tapping the open tool again folds it away to show more of the photo.
+    setOpen(!(mobile && open && id === shown));
+    set({ tab: id });
+  };
+  const collapsed = mobile && !open;
+  const sections = mobile
+    ? {
+        host: chips,
+        active: picked[shown],
+        pick: (title: string, initial?: boolean) =>
+          setPicked((p) => (initial && p[shown] ? p : { ...p, [shown]: title })),
+      }
+    : null;
+  return (
+    <aside className="panels" data-collapsed={collapsed || undefined}>
+      <ScopeDock />
+      <div className="tabs" role="tablist" aria-label="Công cụ">
+        {tabs.map(({ id, label, icon: Icon }) => (
+          <button key={id} role="tab" aria-selected={shown === id && !collapsed} onClick={() => pick(id)}>
+            <Icon size={19} aria-hidden />
+            {label}
+          </button>
+        ))}
+      </div>
+      {mobile && <div className="segs" ref={setChips} role="group" aria-label="Nhóm công cụ" />}
+      <div className="panel" role="tabpanel">
+        <SectionTabs.Provider value={sections}>
+          {shown === 'presets' && <Presets />}
+          {shown === 'portrait' && <PortraitPanel />}
+          {shown === 'makeup' && <MakeupPanel />}
+          {shown === 'color' && <ColorPanel />}
+          {shown === 'background' && <BackgroundPanel />}
+          {shown === 'crop' && <CropPanel />}
+          {shown === 'analysis' && <AnalysisPanel />}
+        </SectionTabs.Provider>
+      </div>
+      <button
+        className="grip"
+        aria-expanded={open}
+        aria-label={open ? 'Thu gọn bảng công cụ' : 'Mở bảng công cụ'}
+        onClick={() => setOpen(!open)}
+      >
+        <i />
+      </button>
+    </aside>
+  );
+}
+
+function ResetButton({ groups, label }: { groups: ParamGroup[]; label: string }) {
+  const params = useEdit().params;
+  const change = useStore((s) => s.change);
+  const dirty = keysOf(...groups).some((k) => params[k] !== DEFAULT_EDIT.params[k]);
+  if (!dirty) return null;
+  return (
+    <button
+      className="link"
+      aria-label={`Đặt lại ${label}`}
+      onClick={() => change((e) => ({ ...e, params: resetGroups(e.params, groups) }))}
+    >
+      Đặt lại
+    </button>
+  );
+}
+
+function Group(props: {
+  title: string;
+  icon: LucideIcon;
+  group: ParamGroup;
+  open?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <Section
+      title={props.title}
+      icon={props.icon}
+      open={props.open}
+      action={<ResetButton groups={[props.group]} label={props.title} />}
+    >
+      {keysOf(props.group).map((k) => (
+        <ParamSlider key={k} name={k} disabled={props.disabled} />
+      ))}
+    </Section>
+  );
+}
+
+function AnalysisNote({ needsFace }: { needsFace: boolean }) {
+  const photo = useStore(currentPhoto);
+  const status = useStore((s) => (s.currentId ? s.analysis[s.currentId] : undefined));
+  if (!photo) return null;
+  if (status?.state === 'running') {
+    return <p className="note" role="status">Đang nhận diện khuôn mặt và nền. Lần đầu sẽ tải mô hình khoảng 20 MB.</p>;
+  }
+  if (status?.state === 'error') {
+    return (
+      <p className="note note-error" role="alert">
+        Chưa tải được mô hình AI nên phần này chưa có tác dụng. Kiểm tra kết nối mạng rồi thử lại.
+        <button className="link" onClick={() => void getAnalysis(photo).catch(() => {})}>
+          Thử lại
+        </button>
+      </p>
+    );
+  }
+  if (needsFace && status?.state === 'done' && !status.faces) {
+    return <p className="note">Không tìm thấy khuôn mặt trong ảnh này. Da và màu tóc vẫn chỉnh được; mắt, môi và dáng mặt thì không.</p>;
+  }
+  return null;
+}
+
+function HealSection() {
+  const { heals } = useEdit();
+  const brush = useStore((s) => s.brush);
+  const { setBrush, clearHeals } = useStore.getState();
+  const mobile = useMobile();
+  return (
+    <Section
+      title="Cọ xóa mụn"
+      icon={Bandage}
+      action={
+        heals.length > 0 && (
+          <button className="link" onClick={clearHeals}>
+            Bỏ {heals.length} vết đã xóa
+          </button>
+        )
+      }
+    >
+      <button className="wide" aria-pressed={brush.on} onClick={() => setBrush({ on: !brush.on })}>
+        <Bandage size={16} aria-hidden /> {brush.on ? 'Đang bật cọ, nhấn để tắt' : 'Bật cọ'}
+      </button>
+      <Slider label="Cỡ cọ" min={BRUSH_MIN} max={BRUSH_MAX} def={28} value={brush.size} onChange={(size) => setBrush({ size })} />
+      <p className="hint">
+        {mobile
+          ? 'Chạm vào mụn hoặc quét dọc vết sẹo. Dùng hai ngón để phóng to và di chuyển ảnh.'
+          : 'Nhấp vào mụn hoặc quét dọc vết sẹo, cọ lớn hơn vết một chút. Lăn chuột để phóng to, giữ nút giữa để di chuyển. Phím B bật tắt, [ và ] đổi cỡ.'}
+      </p>
+    </Section>
+  );
+}
+
+function PortraitPanel() {
+  const status = useStore((s) => (s.currentId ? s.analysis[s.currentId] : undefined));
+  const noFace = status?.state === 'done' && !status.faces;
+  return (
+    <>
+      <HealSection />
+      <AnalysisNote needsFace />
+      <Group title="Da" icon={Feather} group="skin" />
+      <Group title="Mắt và răng" icon={Eye} group="features" disabled={noFace} />
+      <Group title="Dáng mặt" icon={ScanFace} group="shape" disabled={noFace} />
+    </>
+  );
+}
+
+function MakeupPanel() {
+  const status = useStore((s) => (s.currentId ? s.analysis[s.currentId] : undefined));
+  return (
+    <>
+      <AnalysisNote needsFace />
+      <MakeupSections noFace={status?.state === 'done' && !status.faces} />
+    </>
+  );
+}
+
+function ColorPanel() {
+  const photo = useStore(currentPhoto);
+  const change = useStore((s) => s.change);
+  const { curve } = useEdit();
+  const [hsl, setHsl] = useState<HslColor>('orange');
+  const auto = async () => {
+    if (!photo) return;
+    const tone = await autoToneFor(photo);
+    if (useStore.getState().currentId !== photo.id) return;
+    change((e) => ({ ...e, params: { ...e.params, ...tone } }));
+  };
+  return (
+    <>
+      <button className="wide" disabled={!photo} onClick={() => void auto()}>
+        <WandSparkles size={16} aria-hidden /> Tự động cân sáng và màu
+      </button>
+      <Group title="Ánh sáng" icon={Sun} group="light" />
+      <Group title="Màu" icon={Droplets} group="color" />
+      <LookSection />
+      <Section title="Đường cong" icon={Spline} open={curve !== LINEAR_CURVE}>
+        <CurveEditor
+          points={curve}
+          onChange={(points) => change((e) => ({ ...e, curve: points }), 'curve')}
+        />
+      </Section>
+      <Section title="Từng màu (HSL)" icon={Rainbow} open={false} action={<ResetButton groups={['hsl']} label="HSL" />}>
+        <div className="swatches" role="radiogroup" aria-label="Chọn màu cần chỉnh">
+          {HSL_COLORS.map((c) => (
+            <button
+              key={c.id}
+              role="radio"
+              aria-checked={hsl === c.id}
+              aria-label={c.label}
+              title={c.label}
+              style={{ background: `hsl(${c.hue} 68% 52%)` }}
+              onClick={() => setHsl(c.id)}
+            />
+          ))}
+        </div>
+        {(['Hue', 'Sat', 'Lum'] as const).map((k) => (
+          <ParamSlider key={k} name={`${hsl}${k}`} />
+        ))}
+      </Section>
+      <Group title="Hiệu ứng và tông màu" icon={Film} group="effects" open={false} />
+    </>
+  );
+}
+
+/** Clones the colours of a reference picture onto the open photo. */
+function LookSection() {
+  const photo = useStore(currentPhoto);
+  const change = useStore((s) => s.change);
+  const set = useStore((s) => s.set);
+  const look = useEdit().look ?? null;
+  const [busy, setBusy] = useState(false);
+  const pick = async (file: File | undefined) => {
+    if (!file || !photo) return;
+    setBusy(true);
+    try {
+      const next = await cloneLook(photo, file);
+      if (useStore.getState().currentId !== photo.id) return;
+      change((e) => ({
+        ...e,
+        look: next,
+        // Start again from a clear clone if the slider had been pulled down to nothing.
+        params: e.params.lookAmount ? e.params : { ...e.params, lookAmount: DEFAULT_EDIT.params.lookAmount },
+      }));
+    } catch {
+      set({ notice: `Không đọc được ${file.name}.` });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Section
+      title="Clone màu"
+      icon={Pipette}
+      action={
+        look && (
+          <button className="link" aria-label="Bỏ clone màu" onClick={() => change((e) => ({ ...e, look: null }))}>
+            Bỏ
+          </button>
+        )
+      }
+    >
+      {look ? (
+        <div className="look">
+          <div className="look-swatches" role="img" aria-label="Các màu chính của ảnh mẫu">
+            {look.swatches.map((hex, i) => (
+              <i key={i} style={{ background: hex }} />
+            ))}
+          </div>
+          <span title={look.name}>Theo màu của {look.name}</span>
+        </div>
+      ) : (
+        <p className="hint">Chọn một ảnh có màu bạn thích. Ảnh đang mở sẽ được chỉnh sáng tối và tông màu theo ảnh đó.</p>
+      )}
+      <label className="wide button" aria-disabled={busy || !photo || undefined}>
+        <ImagePlus size={16} aria-hidden /> {busy ? 'Đang đọc màu…' : look ? 'Đổi ảnh mẫu' : 'Chọn ảnh mẫu'}
+        <input
+          type="file"
+          accept="image/*"
+          hidden
+          disabled={busy || !photo}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            void pick(file);
+          }}
+        />
+      </label>
+      {look && <ParamSlider name="lookAmount" />}
+    </Section>
+  );
+}
+
+const BG_MODES: { value: BackgroundMode; label: string; icon: ReactNode }[] = [
+  { value: 'none', label: 'Giữ nguyên', icon: <Ban size={15} aria-hidden /> },
+  { value: 'blur', label: 'Làm mờ', icon: <Droplets size={15} aria-hidden /> },
+  { value: 'color', label: 'Màu trơn', icon: <PaintBucket size={15} aria-hidden /> },
+  { value: 'image', label: 'Ảnh khác', icon: <ImageIcon size={15} aria-hidden /> },
+  { value: 'transparent', label: 'Trong suốt', icon: <Grid3x3 size={15} aria-hidden /> },
+];
+const BG_COLORS = [
+  ['#ffffff', 'Trắng'],
+  ['#d9d4cc', 'Be'],
+  ['#8d9196', 'Xám'],
+  ['#2b2d31', 'Than'],
+  ['#1f6fc4', 'Xanh ảnh thẻ'],
+  ['#b3261e', 'Đỏ'],
+];
+
+function BackgroundPanel() {
+  const { bg } = useEdit();
+  const setBackground = useStore((s) => s.setBackground);
+  const set = useStore((s) => s.set);
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      setBackground({ mode: 'image', imageId: await addBackgroundImage(file) });
+    } catch {
+      set({ notice: `Không đọc được ${file.name}.` });
+    }
+  };
+  return (
+    <>
+      <AnalysisNote needsFace={false} />
+      <Section title="Nền ảnh" icon={Layers}>
+        <Choice label="Kiểu nền" options={BG_MODES} value={bg.mode} onChange={(mode) => setBackground({ mode })} />
+        {bg.mode === 'blur' && (
+          <Slider label="Độ mờ" min={0} max={100} def={50} value={bg.blur} onChange={(blur) => setBackground({ blur })} />
+        )}
+        {bg.mode === 'color' && (
+          <div className="swatches swatches-square">
+            {BG_COLORS.map(([value, label]) => (
+              <button
+                key={value}
+                aria-label={label}
+                title={label}
+                aria-pressed={bg.color === value}
+                style={{ background: value }}
+                onClick={() => setBackground({ color: value })}
+              />
+            ))}
+            <input
+              type="color"
+              aria-label="Màu tùy chọn"
+              title="Màu tùy chọn"
+              value={bg.color}
+              onChange={(e) => setBackground({ color: e.target.value })}
+            />
+          </div>
+        )}
+        {bg.mode === 'image' && (
+          <label className="wide button">
+            <ImagePlus size={16} aria-hidden /> {bg.imageId ? 'Đổi ảnh nền' : 'Chọn ảnh nền'}
+            <input type="file" accept="image/*" hidden onChange={(e) => void pick(e.target.files?.[0])} />
+          </label>
+        )}
+        {bg.mode === 'transparent' && (
+          <p className="hint">Xuất PNG hoặc WebP để giữ nền trong suốt. JPG sẽ có nền trắng.</p>
+        )}
+      </Section>
+    </>
+  );
+}
+
+const ASPECTS: { label: string; value: number | null }[] = [
+  { label: 'Tự do', value: null },
+  { label: '1:1', value: 1 },
+  { label: '4:5', value: 4 / 5 },
+  { label: '5:4', value: 5 / 4 },
+  { label: '2:3', value: 2 / 3 },
+  { label: '3:2', value: 3 / 2 },
+  { label: '3:4', value: 3 / 4 },
+  { label: '9:16', value: 9 / 16 },
+  { label: '16:9', value: 16 / 9 },
+];
+
+function CropPanel() {
+  const photo = useStore(currentPhoto);
+  const { crop } = useEdit();
+  const setCrop = useStore((s) => s.setCrop);
+  const change = useStore((s) => s.change);
+  if (!photo) return null;
+  const turn = (by: number) => {
+    // A quarter turn swaps the axes, so start again from the full frame.
+    const turned = { ...crop, turns: (crop.turns + by + 4) % 4, x: 0, y: 0, w: 1, h: 1 };
+    setCrop(centredCrop(photo.width, photo.height, turned, crop.aspect));
+  };
+  return (
+    <>
+      <Section title="Tỉ lệ khung" icon={RectangleHorizontal}>
+        <Choice
+          label="Tỉ lệ khung"
+          options={ASPECTS.map((a) => ({
+            ...a,
+            // A little frame in the shape it stands for.
+            icon: a.value ? (
+              <i className="ratio" style={{ aspectRatio: a.value }} />
+            ) : (
+              <Maximize size={14} aria-hidden />
+            ),
+          }))}
+          value={crop.aspect}
+          onChange={(a) => setCrop(centredCrop(photo.width, photo.height, crop, a))}
+        />
+      </Section>
+      <Section title="Xoay và lật" icon={RotateCw}>
+        <div className="row">
+          <button onClick={() => turn(-1)} title="Xoay trái 90°" aria-label="Xoay trái 90°"><RotateCcw size={18} /></button>
+          <button onClick={() => turn(1)} title="Xoay phải 90°" aria-label="Xoay phải 90°"><RotateCw size={18} /></button>
+          <button aria-pressed={crop.flipH} onClick={() => setCrop({ flipH: !crop.flipH })} title="Lật ngang" aria-label="Lật ngang"><FlipVertical2 size={18} /></button>
+          <button aria-pressed={crop.flipV} onClick={() => setCrop({ flipV: !crop.flipV })} title="Lật dọc" aria-label="Lật dọc"><FlipHorizontal2 size={18} /></button>
+        </div>
+        <Slider label="Cân thẳng (độ)" min={-45} max={45} step={0.1} def={0} value={crop.angle} onChange={(angle) => setCrop({ angle })} />
+      </Section>
+      <button className="wide" onClick={() => change((e) => ({ ...e, crop: DEFAULT_CROP }))}>
+        Đặt lại khung cắt
+      </button>
+    </>
+  );
+}

@@ -1,0 +1,6 @@
+node_modules
+dist
+# copied from node_modules on install
+public/mediapipe
+# built apps go to GitHub Releases, not into the repository
+*.apk
