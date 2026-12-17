@@ -2,11 +2,11 @@ import { Aperture, Columns2, Download, FolderOpen, Redo2, Undo2, X } from 'lucid
 import { useEffect, useRef, useState } from 'react';
 import { ExportDialog } from './components/ExportDialog';
 import { Filmstrip } from './components/Filmstrip';
+import { Home } from './components/Home';
 import { Panels } from './components/Panels';
 import { Presets } from './components/Presets';
 import { UpdateBanner } from './components/Update';
 import { Viewer } from './components/Viewer';
-import { Welcome } from './components/Welcome';
 import { importFiles } from './media';
 import { RAW_ACCEPT } from './raw';
 import { currentPhoto, useStore } from './store';
@@ -45,24 +45,21 @@ function useShortcuts() {
     const up = (e: KeyboardEvent) => {
       if (e.key === '\\') useStore.getState().set({ showOriginal: false });
     };
-    // Photos live only in memory, so a stray reload would lose the session.
-    const leave = (e: BeforeUnloadEvent) => {
-      if (useStore.getState().photos.some((p) => p.past.length)) e.preventDefault();
-    };
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
-    window.addEventListener('beforeunload', leave);
     return () => {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
-      window.removeEventListener('beforeunload', leave);
     };
   }, []);
 }
 
 export function App() {
   useShortcuts();
-  const photo = useStore(currentPhoto);
+  const current = useStore(currentPhoto);
+  // The library is where the app starts, and a tap on the logo away at any time.
+  const [home, setHome] = useState(false);
+  const photo = home ? null : current;
   const compare = useStore((s) => s.compare);
   const exporting = useStore((s) => s.exporting);
   const notice = useStore((s) => s.notice);
@@ -99,12 +96,14 @@ export function App() {
     >
       <header className="bar">
         <h1>
-          <span className="logo">
-            <Aperture size={18} strokeWidth={2.25} aria-hidden />
-          </span>
-          <span className="wordmark">
-            Edit<b>Photo</b>
-          </span>
+          <button className="brand" onClick={() => setHome(true)} title="Thư viện ảnh" aria-label="EditPhoto, về thư viện ảnh">
+            <span className="logo">
+              <Aperture size={18} strokeWidth={2.25} aria-hidden />
+            </span>
+            <span className="wordmark">
+              Edit<b>Photo</b>
+            </span>
+          </button>
         </h1>
         <button onClick={browse} aria-label="Mở ảnh" title="Mở ảnh">
           <FolderOpen size={17} aria-hidden /> <span className="label">Mở ảnh</span>
@@ -144,7 +143,13 @@ export function App() {
         onChange={(e) => {
           const files = [...(e.target.files ?? [])];
           e.target.value = '';
-          void importFiles(files);
+          const before = new Set(useStore.getState().photos.map((p) => p.id));
+          void importFiles(files).then(() => {
+            // Coming from the library, go straight to the first photo just opened.
+            const added = useStore.getState().photos.find((p) => !before.has(p.id));
+            if (home && added) useStore.getState().open(added.id);
+            if (added) setHome(false);
+          });
         }}
       />
 
@@ -156,7 +161,7 @@ export function App() {
           <Filmstrip />
         </>
       ) : (
-        <Welcome onBrowse={browse} />
+        <Home onBrowse={browse} onOpen={() => setHome(false)} />
       )}
 
       {dropping && <div className="drop">Thả để thêm ảnh</div>}

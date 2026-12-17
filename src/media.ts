@@ -7,6 +7,7 @@ import { analyze, type Analysis } from './engine/analyze';
 import { DEFAULT_EDIT, needsAnalysis, type Edit, type Heal, type Look, type Point } from './engine/edit';
 import { autoTone, colorStats, findHealSource, matchColors, strokeDabs } from './engine/math';
 import { measure } from './engine/scopes';
+import { addExport } from './library';
 import { Renderer, type DeepImage } from './engine/renderer';
 import { decodeRaw, isRaw, readRawInfo, toBitmap } from './raw';
 import { useStore, type Photo } from './store';
@@ -360,6 +361,23 @@ async function saveNative(blob: Blob, name: string): Promise<string> {
   }
 }
 
+/** Notes an exported photo in the history, with a small picture of it. */
+async function logExport(blob: Blob, name: string, uri: string | null) {
+  try {
+    const image = await createImageBitmap(blob);
+    const k = 200 / Math.max(image.width, image.height);
+    const thumb = await toBlob(drawTo(image, image.width * k, image.height * k), 'image/webp', 0.8);
+    await addExport({ name, bytes: blob.size, width: image.width, height: image.height, thumb, uri });
+    image.close();
+  } catch (e) {
+    console.warn(e); // the photo itself was exported; only its history entry is missing
+  }
+}
+
+/** Opens the phone's share sheet for files saved earlier. */
+export const shareFiles = (files: string[]) =>
+  Share.share({ files, dialogTitle: 'Gửi ảnh tới' }).catch(() => {}); // closing the sheet is not a failure
+
 function download(blob: Blob, name: string) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -404,6 +422,7 @@ export async function exportPhotos(
         zip.add(entry);
         entry.push(new Uint8Array(await blob.arrayBuffer()), true);
       }
+      await logExport(blob, name, isNative ? files[files.length - 1] : null);
       saved++;
     } catch (e) {
       console.error(photo.name, e);
@@ -413,7 +432,7 @@ export async function exportPhotos(
   }
   if (files.length) {
     // Straight on to wherever the photos are going: CapCut, Facebook, Zalo…
-    await Share.share({ files, dialogTitle: 'Gửi ảnh tới' }).catch(() => {}); // closing the sheet is not a failure
+    await shareFiles(files);
   } else if (photos.length > 1 && saved) {
     zip.end();
     download(new Blob(parts, { type: 'application/zip' }), `EditPhoto-${saved}-anh.zip`);
