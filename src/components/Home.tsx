@@ -1,4 +1,4 @@
-import { FolderOpen, ImagePlus, Share2, Trash2 } from 'lucide-react';
+import { Camera, FolderOpen, ImagePlus, Share2, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
   clearExports,
@@ -50,7 +50,7 @@ function Thumb({ blob }: { blob: Blob | null }) {
  * Where the app starts: the photos being worked on, ready to pick up again, and what was
  * exported. A first visit in a browser, with nothing to show yet, gets the introduction.
  */
-export function Home({ onBrowse, onOpen }: { onBrowse: () => void; onOpen: () => void }) {
+export function Home({ onBrowse, onShoot, onOpen }: { onBrowse: () => void; onShoot: () => void; onOpen: () => void }) {
   const [photos, setPhotos] = useState<SavedPhoto[] | null>(null);
   const [exports, setExports] = useState<SavedExport[]>([]);
   const [view, setView] = useState<View>('photos');
@@ -82,7 +82,7 @@ export function Home({ onBrowse, onOpen }: { onBrowse: () => void; onOpen: () =>
   }, [photos, sort]);
 
   if (!photos) return <main className="home" aria-busy />;
-  if (!isNative && !photos.length && !exports.length) return <Welcome onBrowse={onBrowse} />;
+  if (!isNative && !photos.length && !exports.length) return <Welcome onBrowse={onBrowse} onShoot={onShoot} />;
 
   const total = photos.reduce((sum, p) => sum + p.file.size, 0);
   const remove = async (photo: SavedPhoto) => {
@@ -115,9 +115,14 @@ export function Home({ onBrowse, onOpen }: { onBrowse: () => void; onOpen: () =>
             {photos.length} ảnh · {bytes(total)} trên máy này
           </p>
         </div>
-        <button className="primary" onClick={onBrowse}>
-          <ImagePlus size={18} aria-hidden /> Mở ảnh mới
-        </button>
+        <div className="home-start">
+          <button onClick={onShoot}>
+            <Camera size={18} aria-hidden /> Chụp ảnh
+          </button>
+          <button className="primary" onClick={onBrowse}>
+            <ImagePlus size={18} aria-hidden /> Mở ảnh mới
+          </button>
+        </div>
       </header>
 
       <div className="home-bar">
@@ -179,9 +184,14 @@ export function Home({ onBrowse, onOpen }: { onBrowse: () => void; onOpen: () =>
             <FolderOpen size={30} aria-hidden />
             <b>Chưa có ảnh nào</b>
             <span>Ảnh bạn mở sẽ được giữ ở đây cùng bản chỉnh, lần sau mở lại là làm tiếp được.</span>
-            <button className="primary" onClick={onBrowse}>
-              <ImagePlus size={18} aria-hidden /> Mở ảnh để bắt đầu
-            </button>
+            <div className="home-start">
+              <button onClick={onShoot}>
+                <Camera size={18} aria-hidden /> Chụp ảnh
+              </button>
+              <button className="primary" onClick={onBrowse}>
+                <ImagePlus size={18} aria-hidden /> Mở ảnh để bắt đầu
+              </button>
+            </div>
           </div>
         ))}
 

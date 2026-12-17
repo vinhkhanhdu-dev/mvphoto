@@ -1,5 +1,6 @@
 import {
   Activity,
+  Camera,
   ImagePlus,
   Images,
   Layers,
@@ -131,7 +132,7 @@ function Preview() {
 
 import { VersionLine } from './Update';
 
-export function Welcome({ onBrowse }: { onBrowse: () => void }) {
+export function Welcome({ onBrowse, onShoot }: { onBrowse: () => void; onShoot: () => void }) {
   return (
     <main className="welcome">
       <section className="hero">
@@ -149,6 +150,9 @@ export function Welcome({ onBrowse }: { onBrowse: () => void }) {
           <div className="hero-actions">
             <button className="primary" onClick={onBrowse}>
               <ImagePlus size={19} aria-hidden /> Chọn ảnh để bắt đầu
+            </button>
+            <button className="hero-shoot" onClick={onShoot}>
+              <Camera size={19} aria-hidden /> Chụp ảnh
             </button>
             <span className="hero-drop">
               <Upload size={15} aria-hidden /> hoặc kéo thả ảnh vào đây

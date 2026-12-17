@@ -1,5 +1,6 @@
-import { Aperture, Columns2, Download, FolderOpen, Redo2, Undo2, X } from 'lucide-react';
+import { Aperture, Camera as CameraIcon, Columns2, Download, FolderOpen, Redo2, Undo2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { Camera } from './components/Camera';
 import { ExportDialog } from './components/ExportDialog';
 import { Filmstrip } from './components/Filmstrip';
 import { Home } from './components/Home';
@@ -22,7 +23,7 @@ function useShortcuts() {
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       const s = useStore.getState();
-      if (isTyping(e) || s.exporting) return;
+      if (isTyping(e) || s.exporting || document.querySelector('dialog[open]')) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       const onSlider = e.target instanceof HTMLElement && e.target.matches('input[type=range]');
@@ -66,6 +67,7 @@ export function App() {
   const { undo, redo, set } = useStore.getState();
   const input = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
+  const [shooting, setShooting] = useState(false);
   const mobile = useMobile();
 
   useEffect(() => {
@@ -75,6 +77,16 @@ export function App() {
   }, [notice]);
 
   const browse = () => input.current!.click();
+  const shoot = () => setShooting(true);
+  /** Adds photos and, if asked, goes straight to the first of them. */
+  const add = async (files: File[], show: boolean) => {
+    const before = new Set(useStore.getState().photos.map((p) => p.id));
+    await importFiles(files);
+    const added = useStore.getState().photos.find((p) => !before.has(p.id));
+    if (!added) return;
+    if (show) useStore.getState().open(added.id);
+    setHome(false);
+  };
 
   return (
     <div
@@ -107,6 +119,9 @@ export function App() {
         </h1>
         <button onClick={browse} aria-label="Mở ảnh" title="Mở ảnh">
           <FolderOpen size={17} aria-hidden /> <span className="label">Mở ảnh</span>
+        </button>
+        <button onClick={shoot} aria-label="Chụp ảnh" title="Chụp ảnh bằng camera">
+          <CameraIcon size={17} aria-hidden /> <span className="label">Chụp ảnh</span>
         </button>
         <div className="bar-name">
           {photo && (
@@ -143,13 +158,7 @@ export function App() {
         onChange={(e) => {
           const files = [...(e.target.files ?? [])];
           e.target.value = '';
-          const before = new Set(useStore.getState().photos.map((p) => p.id));
-          void importFiles(files).then(() => {
-            // Coming from the library, go straight to the first photo just opened.
-            const added = useStore.getState().photos.find((p) => !before.has(p.id));
-            if (home && added) useStore.getState().open(added.id);
-            if (added) setHome(false);
-          });
+          void add(files, home); // in the editor, the photo being worked on stays
         }}
       />
 
@@ -161,11 +170,20 @@ export function App() {
           <Filmstrip />
         </>
       ) : (
-        <Home onBrowse={browse} onOpen={() => setHome(false)} />
+        <Home onBrowse={browse} onShoot={shoot} onOpen={() => setHome(false)} />
       )}
 
       {dropping && <div className="drop">Thả để thêm ảnh</div>}
       {exporting && <ExportDialog />}
+      {shooting && (
+        <Camera
+          onClose={() => setShooting(false)}
+          onShot={(file) => {
+            setShooting(false);
+            void add([file], true);
+          }}
+        />
+      )}
       <UpdateBanner />
       {notice && (
         <div className="notice" role="status">
