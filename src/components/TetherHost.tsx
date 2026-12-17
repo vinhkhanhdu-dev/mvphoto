@@ -154,7 +154,7 @@ export function TetherHost({ kept, onBack, onClose }: { kept: File[]; onBack: ()
           own && (
             <div className="tether-host">
               <MonitorSmartphone size={26} aria-hidden />
-              <span>Trên máy tính hoặc điện thoại kia, mở EditPhoto, bấm Kết nối rồi nhập</span>
+              <span>Trên máy tính hoặc điện thoại kia, mở KVPhoto, bấm Kết nối rồi nhập</span>
               <strong aria-label={`Mã ${code.split('').join(' ')}`}>{code}</strong>
               {own.addresses.length ? (
                 <>

@@ -1,14 +1,25 @@
-import { Check, CopyCheck, X } from 'lucide-react';
-import { memo, useEffect, useRef } from 'react';
+import { Check, ChevronDown, ChevronUp, CopyCheck, X } from 'lucide-react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { isEdited } from '../engine/edit';
 import { forget, refreshThumbs } from '../media';
 import { useStore, type Photo } from '../store';
+import { useMobile } from '../useMobile';
 
 export const Filmstrip = memo(function Filmstrip() {
   const photos = useStore((s) => s.photos);
   const currentId = useStore((s) => s.currentId);
   const selected = useStore((s) => s.selected);
   const { selectAll, syncToSelected, set } = useStore.getState();
+
+  const mobile = useMobile();
+  // Folded away on a phone until asked for, open on a wide screen; either way as it was left.
+  const key = mobile ? 'editphoto.strip.phone' : 'editphoto.strip';
+  const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  const open = chosen[key] ?? (localStorage.getItem(key) ?? (mobile ? '0' : '1')) === '1';
+  const fold = (next: boolean) => {
+    localStorage.setItem(key, next ? '1' : '0');
+    setChosen((c) => ({ ...c, [key]: next }));
+  };
 
   const others = selected.filter((id) => id !== currentId).length;
   const allSelected = selected.length === photos.length;
@@ -18,18 +29,33 @@ export const Filmstrip = memo(function Filmstrip() {
     void refreshThumbs(ids);
   };
 
+  if (!open) {
+    const at = photos.findIndex((p) => p.id === currentId);
+    if (photos.length < 2) return null;
+    return (
+      <button className="strip-pill" aria-expanded={false} aria-label={`Mở dải ảnh, đang ở ảnh ${at + 1} trên ${photos.length}`} title="Mở dải ảnh" onClick={() => fold(true)}>
+        <img src={photos[at]?.thumb} alt="" />
+        {at + 1}/{photos.length}
+        <ChevronUp size={15} aria-hidden />
+      </button>
+    );
+  }
+
   return (
     <footer className="strip" data-single={photos.length === 1 || undefined}>
       <div className="strip-bar">
         <span>
-          {photos.length} ảnh{selected.length > 0 && `, đã chọn ${selected.length}`}
+          {mobile && selected.length ? `Chọn ${selected.length}/${photos.length}` : `${photos.length} ảnh${selected.length ? `, đã chọn ${selected.length}` : ''}`}
         </span>
         <button className="link" onClick={() => selectAll(!allSelected)}>
           {allSelected ? 'Bỏ chọn' : 'Chọn tất cả'}
         </button>
+        <button className="icon strip-fold" aria-expanded aria-label="Thu gọn dải ảnh" title="Thu gọn dải ảnh" onClick={() => fold(false)}>
+          <ChevronDown size={17} />
+        </button>
         <button disabled={!others} onClick={sync} title="Chép mọi chỉnh sửa của ảnh đang mở, trừ khung cắt và vết xóa bằng cọ">
           <CopyCheck size={15} aria-hidden />
-          {others ? `Áp dụng cho ${others} ảnh đã chọn` : 'Chọn ảnh để áp dụng hàng loạt'}
+          {others ? (mobile ? `Áp dụng cho ${others} ảnh` : `Áp dụng cho ${others} ảnh đã chọn`) : 'Chọn ảnh để áp dụng hàng loạt'}
         </button>
       </div>
       <ul>

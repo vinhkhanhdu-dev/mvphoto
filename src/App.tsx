@@ -89,6 +89,10 @@ export function App() {
     return () => clearTimeout(timer);
   }, [notice]);
 
+  const goHome = () => {
+    setHome(true);
+    if (history.state?.intro) history.back(); // the introduction lies over the library
+  };
   const browse = () => input.current!.click();
   const shoot = () => setShooting(true);
   const tether = () => {
@@ -142,12 +146,12 @@ export function App() {
     >
       <header className="bar">
         <h1>
-          <button className="brand" onClick={() => setHome(true)} title="Thư viện ảnh" aria-label="EditPhoto, về thư viện ảnh">
+          <button className="brand" onClick={goHome} title="Thư viện ảnh" aria-label="KVPhoto, về thư viện ảnh">
             <span className="logo">
               <Aperture size={18} strokeWidth={2.25} aria-hidden />
             </span>
             <span className="wordmark">
-              Edit<b>Photo</b>
+              KV<b>Photo</b>
             </span>
           </button>
         </h1>

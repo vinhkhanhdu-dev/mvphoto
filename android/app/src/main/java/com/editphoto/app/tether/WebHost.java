@@ -25,7 +25,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The way in for EditPhoto in a computer's browser, which can speak nothing but HTTP. Any website
+ * The way in for KVPhoto in a computer's browser, which can speak nothing but HTTP. Any website
  * may knock here, so as for a phone, only who proves to know the code gets further.
  *
  * GET /hello gives a nonce, /enter takes the proof and gives a token, /next waits for a picture,

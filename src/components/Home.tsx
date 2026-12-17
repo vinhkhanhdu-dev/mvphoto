@@ -1,4 +1,4 @@
-import { Cable, Camera, FolderOpen, IdCard, ImagePlus, Share2, Smartphone, Trash2 } from 'lucide-react';
+import { Cable, Camera, FolderOpen, IdCard, ImagePlus, Info, Share2, Smartphone, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
   clearExports,
@@ -53,6 +53,20 @@ function Thumb({ blob }: { blob: Blob | null }) {
  */
 export function Home(props: { onBrowse: () => void; onShoot: () => void; onTether: () => void; onId: () => void; onOpen: () => void }) {
   const { onBrowse, onShoot, onTether, onId, onOpen } = props;
+  const [intro, setIntro] = useState(false);
+  // A place of its own in the browser's history, so that the phone's Back button leaves it again.
+  const showIntro = () => {
+    history.pushState({ intro: true }, '');
+    setIntro(true);
+  };
+  useEffect(() => {
+    const back = () => setIntro(false);
+    window.addEventListener('popstate', back);
+    return () => {
+      window.removeEventListener('popstate', back);
+      if (history.state?.intro) history.back();
+    };
+  }, []);
   const [photos, setPhotos] = useState<SavedPhoto[] | null>(null);
   const [exports, setExports] = useState<SavedExport[]>([]);
   const [view, setView] = useState<View>('photos');
@@ -84,7 +98,9 @@ export function Home(props: { onBrowse: () => void; onShoot: () => void; onTethe
   }, [photos, sort]);
 
   if (!photos) return <LibrarySkeleton />;
-  if (!isNative && !photos.length && !exports.length) return <Welcome onBrowse={onBrowse} onShoot={onShoot} onTether={onTether} onId={onId} />;
+  const first = !photos.length && !exports.length;
+  if (intro || first)
+    return <Welcome onBrowse={onBrowse} onShoot={onShoot} onTether={onTether} onId={onId} onBack={first ? undefined : () => history.back()} />;
 
   const total = photos.reduce((sum, p) => sum + p.file.size, 0);
   const remove = async (photo: SavedPhoto) => {
@@ -126,6 +142,9 @@ export function Home(props: { onBrowse: () => void; onShoot: () => void; onTethe
             {photos.length} ảnh · {bytes(total)} trên máy này
           </p>
         </div>
+        <button className="home-intro" onClick={showIntro}>
+          <Info size={16} aria-hidden /> Giới thiệu
+        </button>
       </header>
 
       <ul className="home-tools">

@@ -264,7 +264,7 @@ export function IdPhoto({ files, accept, onEdit, onClose }: { files: File[]; acc
         items.push({ name, blob: await (what === 'photo' ? photoFile(lookOf(p)) : sheetFile(lookOf(p), paper)) });
       }
       await saveBlobs(items, `${what === 'photo' ? 'Anh-the' : 'To-in'}-${spec.id}.zip`);
-      setNote(`Đã lưu ${items.length} ${what === 'photo' ? 'ảnh' : 'tờ in'}${isNative ? ' vào thư mục Pictures/EditPhoto' : ''}.`);
+      setNote(`Đã lưu ${items.length} ${what === 'photo' ? 'ảnh' : 'tờ in'}${isNative ? ' vào thư mục Pictures/KVPhoto' : ''}.`);
     } catch (e) {
       console.error(e);
       setNote('Không lưu được ảnh. Hãy thử lại.');

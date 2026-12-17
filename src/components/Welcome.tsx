@@ -1,5 +1,7 @@
 import {
   Activity,
+  ArrowLeft,
+  Cable,
   Camera,
   IdCard,
   ImagePlus,
@@ -16,6 +18,7 @@ import { useState, type CSSProperties } from 'react';
 import after from '../assets/hero-after.webp';
 import before from '../assets/hero-before.webp';
 import mesh from '../assets/hero-mesh.svg';
+import { isNative } from '../media';
 import { VersionLine } from './Update';
 
 const FEATURES = [
@@ -96,13 +99,20 @@ function Preview() {
   );
 }
 
-export function Welcome({ onBrowse, onShoot, onTether, onId }: { onBrowse: () => void; onShoot: () => void; onTether: () => void; onId: () => void }) {
+/** Greets whoever has no photos yet; later it is opened from the library, with a way back to it. */
+export function Welcome(props: { onBrowse: () => void; onShoot: () => void; onTether: () => void; onId: () => void; onBack?: () => void }) {
+  const { onBrowse, onShoot, onTether, onId, onBack } = props;
   return (
     <main className="welcome">
+      {onBack && (
+        <button className="welcome-back" onClick={onBack}>
+          <ArrowLeft size={16} aria-hidden /> Thư viện
+        </button>
+      )}
       <section className="hero">
         <div className="hero-copy">
           <p className="eyebrow">
-            <i /> Chạy trên trình duyệt · Không cần cài đặt
+            <i /> {isNative ? 'Chỉnh ngay trên điện thoại' : 'Chạy trên trình duyệt · Không cần cài đặt'}
           </p>
           <h2>
             Ảnh chân dung chuẩn studio, <em>chỉnh trong vài chạm</em>
@@ -122,7 +132,7 @@ export function Welcome({ onBrowse, onShoot, onTether, onId }: { onBrowse: () =>
               <IdCard size={19} aria-hidden /> Ảnh thẻ 3x4, 4x6
             </button>
             <button className="hero-shoot" onClick={onTether}>
-              <Smartphone size={19} aria-hidden /> Chụp bằng điện thoại
+              {isNative ? <Cable size={19} aria-hidden /> : <Smartphone size={19} aria-hidden />} {isNative ? 'Kết nối máy ảnh' : 'Chụp bằng điện thoại'}
             </button>
             <span className="hero-drop">
               <Upload size={15} aria-hidden /> hoặc kéo thả ảnh vào đây

@@ -34,7 +34,7 @@ export function cameraProblem(error: unknown, native: boolean): string {
   switch (error instanceof DOMException ? error.name : '') {
     case 'NotAllowedError':
       return native
-        ? 'EditPhoto chưa được phép dùng camera. Vào Cài đặt > Ứng dụng > EditPhoto > Quyền để bật, rồi thử lại.'
+        ? 'KVPhoto chưa được phép dùng camera. Vào Cài đặt > Ứng dụng > KVPhoto > Quyền để bật, rồi thử lại.'
         : 'Trình duyệt đang chặn camera. Bấm biểu tượng bên trái thanh địa chỉ để cho phép, rồi thử lại.';
     case 'NotFoundError':
     case 'OverconstrainedError':

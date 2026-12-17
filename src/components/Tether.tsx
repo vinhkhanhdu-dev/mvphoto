@@ -9,7 +9,7 @@ const DELAYS = [0, 3, 10];
 /** A photo takes a while to arrive, but after this long something is probably wrong. */
 const SLOW_MS = 12_000;
 const ICONS = { usb: Cable, wifi: Wifi, phone: Smartphone };
-const KINDS = { usb: 'Cáp USB', wifi: 'Wi-Fi', phone: 'Điện thoại có EditPhoto' };
+const KINDS = { usb: 'Cáp USB', wifi: 'Wi-Fi', phone: 'Điện thoại có KVPhoto' };
 const IP = /^\d{1,3}(\.\d{1,3}){3}$/;
 const LAST_PHONE = 'editphoto.phone';
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -72,7 +72,7 @@ export function Tether({ onDone }: { onDone: (files: File[]) => void }) {
           <em>{deviceName(step.device)}</em>
           <span>
             {step.device.kind === 'usb'
-              ? 'Nếu điện thoại hỏi, hãy cho phép EditPhoto dùng máy ảnh.'
+              ? 'Nếu điện thoại hỏi, hãy cho phép KVPhoto dùng máy ảnh.'
               : step.device.kind === 'wifi'
                 ? 'Lần đầu, hãy chấp nhận điện thoại này trên màn hình máy ảnh.'
                 : isNative
@@ -158,7 +158,7 @@ function Find(props: { problem?: string; onPick: (d: Device) => void; onHost: ()
             {props.problem}
           </p>
         )}
-        {!network && <p className="note">App chưa được phép tìm thiết bị trong mạng Wi-Fi. Cáp USB vẫn dùng được. Muốn dùng Wi-Fi, vào Cài đặt &gt; Ứng dụng &gt; EditPhoto &gt; Quyền.</p>}
+        {!network && <p className="note">App chưa được phép tìm thiết bị trong mạng Wi-Fi. Cáp USB vẫn dùng được. Muốn dùng Wi-Fi, vào Cài đặt &gt; Ứng dụng &gt; KVPhoto &gt; Quyền.</p>}
         <ul className="tether-list">
           {devices.map((d) => {
             const Icon = ICONS[d.kind];
@@ -241,7 +241,7 @@ function Pair(props: { problem?: string; onPair: (address: string, code: string)
         <ol className="tether-steps">
           <li>Nối điện thoại và máy tính vào cùng một Wi-Fi.</li>
           <li>
-            Trên điện thoại, mở app EditPhoto, bấm <b>Kết nối</b> rồi <b>Dùng máy này làm máy ảnh</b>.
+            Trên điện thoại, mở app KVPhoto, bấm <b>Kết nối</b> rồi <b>Dùng máy này làm máy ảnh</b>.
           </li>
           <li>Nhập IP và mã đang hiện trên điện thoại.</li>
         </ol>

@@ -257,7 +257,7 @@ public class TetherPlugin extends Plugin {
             public void onReceive(Context context, Intent intent) {
                 context.unregisterReceiver(this);
                 if (usb.hasPermission(device)) open(call, () -> camera(new PtpUsb(new Cable(usb, device))));
-                else call.reject("Bạn cần cho phép EditPhoto dùng máy ảnh này.", "REFUSED");
+                else call.reject("Bạn cần cho phép KVPhoto dùng máy ảnh này.", "REFUSED");
             }
         };
         ContextCompat.registerReceiver(getContext(), receiver, new IntentFilter(USB_ANSWER), ContextCompat.RECEIVER_NOT_EXPORTED);

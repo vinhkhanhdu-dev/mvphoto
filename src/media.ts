@@ -365,7 +365,7 @@ export function exportPhoto(photo: Photo, options: ExportOptions): Promise<Blob>
 
 /** True inside the Android app, where there is no downloads bar: photos go to the gallery. */
 export const isNative = Capacitor.isNativePlatform();
-const ALBUM = 'Pictures/EditPhoto';
+const ALBUM = 'Pictures/KVPhoto';
 
 const toBase64 = (blob: Blob) =>
   new Promise<string>((resolve, reject) => {
@@ -481,7 +481,7 @@ export async function exportPhotos(
     await shareFiles(files);
   } else if (photos.length > 1 && saved) {
     zip.end();
-    download(new Blob(parts, { type: 'application/zip' }), `EditPhoto-${saved}-anh.zip`);
+    download(new Blob(parts, { type: 'application/zip' }), `KVPhoto-${saved}-anh.zip`);
   }
   return failed;
 }

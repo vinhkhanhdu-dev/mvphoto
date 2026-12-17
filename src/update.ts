@@ -25,6 +25,16 @@ export function isNewer(candidate: string, current: string): boolean {
   return false;
 }
 
+/** Release notes are written in Markdown, but shown as they are. */
+const plain = (text: string) =>
+  text
+    .replace(/\r/g, '')
+    .replace(/^#+\s*/gm, '')
+    .replace(/^[-*]\s+/gm, '• ')
+    .replace(/\*\*|`/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .trim();
+
 /** The newest published release if it is newer than this app, otherwise null. */
 export async function findUpdate(): Promise<Release | null> {
   if (!UPDATE_REPO) return null;
@@ -42,7 +52,7 @@ export async function findUpdate(): Promise<Release | null> {
   if (!isNewer(data.tag_name, APP_VERSION)) return null;
   return {
     version: data.tag_name.replace(/^v/i, ''),
-    notes: (data.body ?? '').trim(),
+    notes: plain((data.body ?? '').trim()),
     page: data.html_url,
     apk: data.assets.find((a) => /\.apk$/i.test(a.name))?.browser_download_url ?? null,
   };

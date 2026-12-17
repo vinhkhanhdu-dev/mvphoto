@@ -13,7 +13,7 @@ const result = spawnSync(`"${resolve('android/gradlew.bat')}"`, [release ? 'asse
 });
 if (result.status === 0) {
   const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
-  const name = `EditPhoto-${version}${release ? '' : '-debug'}.apk`;
+  const name = `KVPhoto-${version}${release ? '' : '-debug'}.apk`;
   copyFileSync(`android/app/build/outputs/apk/${kind}/app-${kind}.apk`, name);
   console.log(`\nAPK: ${name}`);
 }

@@ -396,6 +396,10 @@ input::placeholder { color: #6f8078; }
 .strip-bar { display: flex; align-items: center; gap: 10px; padding: 7px 12px 3px; color: var(--muted); }
 .strip-bar > button:last-child { margin-left: auto; color: var(--text); }
 .strip-bar > button:last-child:disabled { color: var(--dim); background: none; }
+.strip-bar > .strip-fold { order: 3; flex: none; width: 32px; min-height: 30px; background: none; box-shadow: none; }
+/* Folded, the strip takes no room of its own: it floats in a corner of the photo. */
+.strip-pill { grid-area: stage; align-self: end; justify-self: end; z-index: 3; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; margin: 10px; padding: 0 9px 0 4px; border-radius: 18px; background: rgb(12 15 14 / 0.88); box-shadow: inset 0 0 0 1px var(--line), 0 4px 16px rgb(0 0 0 / 0.4); font-size: 12px; font-variant-numeric: tabular-nums; animation: pop 0.25s var(--ease); }
+.strip-pill img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
 .strip ul { display: flex; gap: 8px; padding: 7px 12px 12px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--rail) transparent; }
 .strip li { position: relative; flex: none; }
 .thumb { display: block; width: 76px; height: 76px; padding: 0; overflow: hidden; }
@@ -456,6 +460,8 @@ li[data-selected] .thumb-check, li[data-selected] .thumb-check:hover { backgroun
 }
 .welcome > * { width: min(1080px, 100%); }
 .welcome .hint { text-align: center; }
+.welcome > .welcome-back { align-self: flex-start; width: auto; margin-inline: max(0px, (100% - 1080px) / 2); }
+.welcome-back, .home-intro { display: inline-flex; align-items: center; gap: 7px; flex: none; min-height: 38px; padding: 0 14px; border-radius: 19px; }
 
 .hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); align-items: center; gap: clamp(24px, 5vw, 64px); }
 .hero-copy { display: grid; justify-items: start; gap: 18px; }
@@ -594,8 +600,12 @@ li[data-selected] .thumb-check, li[data-selected] .thumb-check:hover { backgroun
   .presets h2 { margin: 8px 0 5px; }
 
   .strip[data-single] { display: none; } /* one photo: the room is worth more than the strip */
-  .strip-bar { flex-wrap: wrap; gap: 6px 10px; padding: 5px 10px 0; font-size: 12px; }
-  .strip ul { gap: 6px; padding: 6px 10px 8px; }
+  .strip-bar { gap: 10px; min-height: 34px; padding: 2px 6px 0 10px; font-size: 12px; white-space: nowrap; }
+  .strip-bar > button:last-child:disabled { display: none; }
+  .strip-bar:has(> button:last-child:disabled) > .strip-fold { margin-left: auto; }
+  .strip-fold { width: 40px; }
+  .strip-pill { margin: 6px 8px; }
+  .strip ul { gap: 6px; padding: 4px 10px 8px; }
   .thumb { width: 42px; height: 42px; }
   .stage-info { left: 8px; bottom: 8px; }
   .notice { top: 56px; bottom: auto; }
@@ -603,9 +613,12 @@ li[data-selected] .thumb-check, li[data-selected] .thumb-check:hover { backgroun
 
   .welcome { gap: 24px; }
   .hero { grid-template-columns: 1fr; }
-  .demo { width: min(400px, 100%); margin-bottom: 18px; }
+  /* The picture says it first; cut shorter, so that the heading and the first button still follow. */
+  .demo { order: -1; width: min(400px, 100%); margin-bottom: 18px; }
+  .demo-photo { aspect-ratio: 1; }
+  .demo-photo img { object-position: 50% 22%; }
   .demo-line svg { top: 46%; }
-  .demo-done { left: 12px; bottom: 34px; width: 150px; padding: 10px 12px; gap: 7px; font-size: 11px; }
+  .demo-done { left: 10px; bottom: 32px; width: 122px; padding: 8px 10px; gap: 5px; font-size: 10px; }
   .demo-swatches { right: 50%; translate: 50% 0; animation: none; }
   .features { grid-template-columns: 1fr 1fr; }
 }
@@ -1113,4 +1126,35 @@ button:active:not(:disabled), .button:active { transform: scale(0.96); }
 }
 @media (min-width: 901px) and (max-width: 1240px) {
   .app:not([data-empty]) { grid-template-columns: 180px minmax(0, 1fr) 332px; }
+}
+
+/* ---------------------------------------------------------------- library on a phone */
+
+@media (max-width: 520px) {
+  /* With nothing open the bar has only the brand to show: give it its name, and let it melt
+     into the page instead of sitting in a strip of its own. */
+  .app[data-empty] { grid-template-rows: 56px 1fr; background: radial-gradient(90% 34% at 80% 0%, rgb(var(--accent-rgb) / 0.16), transparent), var(--stage); }
+  .app[data-empty] .bar { padding: 0 16px; border: 0; background: none; }
+  .app[data-empty] .wordmark { display: inline; font-size: 18px; letter-spacing: -0.02em; }
+  .app[data-empty] .logo { width: 32px; height: 32px; border-radius: 10px; }
+  .app[data-empty] .home { gap: 14px; padding: 6px 16px 20px; background: none; }
+  .home-head h2 { font-size: 26px; }
+
+  /* One wide button for the usual start, the three other ways in a row beneath it. */
+  .home-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .home-tools li:first-child { grid-column: 1 / -1; }
+  .home-tool { grid-template-columns: 1fr; justify-items: center; align-content: start; row-gap: 7px; min-height: 92px; padding: 14px 6px 10px; border-radius: 16px; text-align: center; }
+  .home-tool span { grid-row: auto; width: 38px; height: 38px; }
+  .home-tool b { grid-row: auto; align-self: start; font-size: 12px; font-weight: 500; line-height: 1.25; text-wrap: balance; }
+  .home-tool[data-main] { grid-template-columns: auto minmax(0, 1fr); justify-items: start; align-content: center; column-gap: 14px; row-gap: 0; min-height: 68px; padding: 12px 16px; text-align: left; }
+  .home-tool[data-main] span { grid-row: 1 / 3; width: 44px; height: 44px; }
+  .home-tool[data-main] b { align-self: end; font-size: 16px; font-weight: 600; }
+  .home-tool[data-main] small { display: block; grid-column: 2; }
+
+  .home-bar { padding-top: 4px; }
+  .lib-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .lib-card { border-radius: 16px; padding-bottom: 10px; }
+  .lib-card img, .lib-card .lib-blank { aspect-ratio: 4 / 5; }
+  .lib-card b { font-size: 13px; }
+  .lib-remove { top: 8px; right: 8px; width: 34px; min-height: 34px; }
 }

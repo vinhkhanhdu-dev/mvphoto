@@ -97,7 +97,7 @@ export function ExportDialog({ onId }: { onId: () => void }) {
         exporting: false,
         notice: failed.length
           ? `Đã xuất ${targets.length - failed.length} ảnh. Không xuất được: ${failed.join(', ')}.`
-          : `Đã xuất ${targets.length} ảnh${isNative ? ' vào thư mục Pictures/EditPhoto' : ''}.`,
+          : `Đã xuất ${targets.length} ảnh${isNative ? ' vào thư mục Pictures/KVPhoto' : ''}.`,
       });
     } catch (e) {
       console.error(e);

@@ -1,4 +1,4 @@
-"""Draws the EditPhoto logo into the Android project: launcher icons and the start-up screen.
+"""Draws the KVPhoto logo into the Android project: launcher icons and the start-up screen.
 
 Run from the project root after changing the logo:  python scripts/android-icons.py
 """

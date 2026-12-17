@@ -1,6 +1,6 @@
 {
   "appId": "com.editphoto.app",
-  "appName": "EditPhoto",
+  "appName": "KVPhoto",
   "webDir": "dist",
   "android": {
     "backgroundColor": "#070808"
