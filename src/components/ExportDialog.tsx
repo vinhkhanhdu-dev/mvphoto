@@ -3,6 +3,7 @@ import {
   CircleUserRound,
   Clapperboard,
   Crop as CropIcon,
+  IdCard,
   ImageDown,
   MessageCircle,
   ThumbsUp,
@@ -36,7 +37,7 @@ const PURPOSES: Purpose[] = [
 ];
 const SIZES = [4096, 2048, 1920, 1600, 1350, 1080];
 
-export function ExportDialog() {
+export function ExportDialog({ onId }: { onId: () => void }) {
   const { photos, selected } = useStore.getState();
   const photo = useStore(currentPhoto);
   const set = useStore((s) => s.set);
@@ -115,6 +116,17 @@ export function ExportDialog() {
             <span>{p.hint}</span>
           </button>
         ))}
+        <button
+          disabled={busy}
+          onClick={() => {
+            set({ exporting: false });
+            onId();
+          }}
+        >
+          <IdCard size={20} aria-hidden />
+          <b>Ảnh thẻ</b>
+          <span>3x4, 4x6, thay phông</span>
+        </button>
       </div>
 
       {photo && (

@@ -1,17 +1,19 @@
-import { Aperture, Camera as CameraIcon, Columns2, Download, FolderOpen, Redo2, Undo2, X } from 'lucide-react';
+import { Aperture, Camera as CameraIcon, Columns2, Download, FolderOpen, IdCard, Redo2, Undo2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Camera } from './components/Camera';
 import { ExportDialog } from './components/ExportDialog';
 import { Filmstrip } from './components/Filmstrip';
 import { Home } from './components/Home';
+import { IdPhoto } from './components/IdPhoto';
 import { BusyNote } from './components/Loading';
 import { Panels } from './components/Panels';
 import { Presets } from './components/Presets';
 import { Tether } from './components/Tether';
 import { UpdateBanner } from './components/Update';
 import { Viewer } from './components/Viewer';
-import { importFiles } from './media';
+import { isEdited } from './engine/edit';
+import { exportPhoto, importFiles } from './media';
 import { RAW_ACCEPT } from './raw';
 import { currentPhoto, useStore } from './store';
 import { useMobile } from './useMobile';
@@ -78,6 +80,7 @@ export function App() {
   const [dropping, setDropping] = useState(false);
   const [shooting, setShooting] = useState(false);
   const [tethering, setTethering] = useState(false);
+  const [idFiles, setIdFiles] = useState<File[] | null>(null);
   const mobile = useMobile();
 
   useEffect(() => {
@@ -91,6 +94,23 @@ export function App() {
   const tether = () => {
     setShooting(false);
     setTethering(true);
+  };
+  /** Starts from what is open or picked in the editor, with the changes made there. */
+  const idPhoto = async () => {
+    const { photos, selected, currentId } = useStore.getState();
+    const from = photo ? photos.filter((p) => (selected.length > 1 ? selected.includes(p.id) : p.id === currentId)) : [];
+    const files: File[] = [];
+    if (from.some((p) => isEdited(p.edit))) set({ busy: 'Đang chuẩn bị ảnh thẻ' });
+    try {
+      for (const p of from)
+        files.push(isEdited(p.edit) ? new File([await exportPhoto(p, { format: 'jpeg', quality: 96, maxSize: 4096, suffix: '' })], p.name, { type: 'image/jpeg' }) : p.file);
+    } catch (e) {
+      console.error(e);
+      set({ notice: 'Không mở được ảnh này để làm ảnh thẻ.' });
+    } finally {
+      set({ busy: null });
+    }
+    setIdFiles(files);
   };
   /** Adds photos and, if asked, goes straight to the first of them. */
   const add = async (files: File[], show: boolean) => {
@@ -136,6 +156,9 @@ export function App() {
         </button>
         <button onClick={shoot} aria-label="Chụp ảnh" title="Chụp ảnh bằng camera">
           <CameraIcon size={17} aria-hidden /> <span className="label">Chụp ảnh</span>
+        </button>
+        <button className="bar-id" onClick={() => void idPhoto()} aria-label="Ảnh thẻ" title="Làm ảnh thẻ 3x4, 4x6, thay phông giấy tờ">
+          <IdCard size={17} aria-hidden /> <span className="label">Ảnh thẻ</span>
         </button>
         <div className="bar-name">
           {photo && (
@@ -184,11 +207,11 @@ export function App() {
           <Filmstrip />
         </>
       ) : (
-        <Home onBrowse={browse} onShoot={shoot} onTether={tether} onOpen={() => setHome(false)} />
+        <Home onBrowse={browse} onShoot={shoot} onTether={tether} onId={() => void idPhoto()} onOpen={() => setHome(false)} />
       )}
 
       {dropping && <div className="drop">Thả để thêm ảnh</div>}
-      {exporting && <ExportDialog />}
+      {exporting && <ExportDialog onId={() => void idPhoto()} />}
       {shooting && (
         <Camera
           onTether={tether}
@@ -199,6 +222,7 @@ export function App() {
           }}
         />
       )}
+      {idFiles && <IdPhoto files={idFiles} accept={ACCEPT} onClose={() => setIdFiles(null)} />}
       {tethering && (
         <Tether
           onDone={(files) => {

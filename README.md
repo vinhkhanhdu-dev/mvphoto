@@ -1,7 +1,8 @@
 # EditPhoto
 
 Web chỉnh sửa ảnh chân dung, lấy ý tưởng từ Evoto. Ảnh được xử lý hoàn toàn trong trình duyệt
-(WebGL2 và MediaPipe), không có máy chủ và không tải ảnh lên đâu cả.
+(WebGL2 và MediaPipe), không có máy chủ và không tải ảnh lên đâu cả. Ngoại lệ duy nhất là cách xử lý
+bằng Codex trong phần ảnh thẻ, chỉ chạy khi bạn đã chọn.
 
 ```
 npm install
@@ -30,6 +31,18 @@ Hosting tĩnh nào cũng được, miễn là gửi kèm hai header sau. Thiếu
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
+
+## Ảnh thẻ, giấy tờ
+
+Tự tìm mặt, dựng thẳng đầu, tách người, thay phông và căn tỷ lệ cho 3x4, 4x6, 2x3, 3,5x4,5 và 5x5 cm;
+lưu ảnh lẻ 600 dpi hoặc tờ in 300 dpi. Thông số từng khổ nằm trong `src/engine/idspec.ts`, quy trình trong
+`src/idphoto.ts`.
+
+Có hai cách xử lý. "Trên máy" chạy ngay trong trình duyệt hoặc app. "Codex" dựng lại tóc, vai, ánh sáng
+và trang phục trên phông đơn sắc bằng OpenAI, soát lỗi giấy tờ, rồi ghép khuôn mặt thật từ ảnh gốc vào; mặt
+bị vẽ lệch thì ảnh đó bị loại. Cách này cần Codex CLI trên máy chạy `npm run dev` hoặc `npm run preview` và
+một lần đăng nhập ChatGPT (có nút ngay trong app); cầu nối là `server/openai.ts`, chỉ nhận yêu cầu từ chính
+trang này trên cùng máy. Bản đưa lên hosting và app Android chỉ có cách "Trên máy".
 
 ## Chụp bằng máy ảnh rời hoặc điện thoại khác
 

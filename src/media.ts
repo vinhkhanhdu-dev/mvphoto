@@ -2,7 +2,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import { Zip, ZipPassThrough } from 'fflate';
+import { Zip, ZipPassThrough, zipSync } from 'fflate';
 import type { Analysis } from './engine/analyze';
 import { analyzePhoto } from './engine/analyzer';
 import { DEFAULT_EDIT, needsAnalysis, type Edit, type Heal, type Look, type Point } from './engine/edit';
@@ -104,6 +104,16 @@ export function getAnalysis(photo: Photo): Promise<Analysis> {
     return job;
   });
 }
+
+/** Analyses a picture that is not in the library. */
+export function analyzeBitmap(bitmap: ImageBitmap, tell: (progress: number) => void): Promise<Analysis> {
+  const job = queue.then(() => analyzePhoto(bitmap, tell));
+  queue = job.catch(() => {});
+  return job;
+}
+
+export const openBitmap = async (file: File, max: number) =>
+  isRaw(file) ? toBitmap(await decodeRaw(file, max)) : scaledBitmap(file, max);
 
 export function forget(id: string) {
   previews.delete(id);
@@ -302,6 +312,15 @@ async function renderPhoto(r: Renderer, photo: Photo, source: ImageBitmap | Deep
   r.render(photo.edit);
 }
 
+export const renderCutout = (bitmap: ImageBitmap, analysis: Analysis, edit: Edit) =>
+  offscreen(async (r) => {
+    r.setSource(bitmap);
+    r.setAnalysis(analysis);
+    r.setBackground(null);
+    r.render(edit);
+    return createImageBitmap(r.canvas as HTMLCanvasElement);
+  });
+
 export async function refreshThumbs(ids: string[]) {
   for (const id of ids) {
     const photo = useStore.getState().photos.find((p) => p.id === id);
@@ -396,6 +415,21 @@ function download(blob: Blob, name: string) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
+
+/** Saves finished files: to the gallery and on to other apps on a phone, else as downloads. */
+export async function saveBlobs(items: { name: string; blob: Blob }[], zipName: string) {
+  const files: string[] = [];
+  for (const { name, blob } of items) {
+    const uri = isNative ? await saveNative(blob, name) : null;
+    if (uri) files.push(uri);
+    await logExport(blob, name, uri);
+  }
+  if (isNative) return shareFiles(files);
+  if (items.length === 1) return download(items[0].blob, items[0].name);
+  const entries: Record<string, [Uint8Array, { level: 0 }]> = {};
+  for (const { name, blob } of items) entries[name] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
+  download(new Blob([zipSync(entries) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), zipName);
 }
 
 /** Exports one photo as a file, several as a ZIP. Returns the names that failed. */

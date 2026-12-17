@@ -1,6 +1,7 @@
 import {
   Activity,
   Camera,
+  IdCard,
   ImagePlus,
   Images,
   Layers,
@@ -133,7 +134,7 @@ function Preview() {
 
 import { VersionLine } from './Update';
 
-export function Welcome({ onBrowse, onShoot, onTether }: { onBrowse: () => void; onShoot: () => void; onTether: () => void }) {
+export function Welcome({ onBrowse, onShoot, onTether, onId }: { onBrowse: () => void; onShoot: () => void; onTether: () => void; onId: () => void }) {
   return (
     <main className="welcome">
       <section className="hero">
@@ -154,6 +155,9 @@ export function Welcome({ onBrowse, onShoot, onTether }: { onBrowse: () => void;
             </button>
             <button className="hero-shoot" onClick={onShoot}>
               <Camera size={19} aria-hidden /> Chụp ảnh
+            </button>
+            <button className="hero-shoot" onClick={onId}>
+              <IdCard size={19} aria-hidden /> Ảnh thẻ 3x4, 4x6
             </button>
             <button className="hero-shoot" onClick={onTether}>
               <Smartphone size={19} aria-hidden /> Chụp bằng điện thoại

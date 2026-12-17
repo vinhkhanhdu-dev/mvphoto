@@ -1,4 +1,4 @@
-import { Cable, Camera, FolderOpen, ImagePlus, Share2, Smartphone, Trash2 } from 'lucide-react';
+import { Cable, Camera, ChevronRight, FolderOpen, IdCard, ImagePlus, Share2, Smartphone, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
   clearExports,
@@ -51,8 +51,8 @@ function Thumb({ blob }: { blob: Blob | null }) {
  * Where the app starts: the photos being worked on, ready to pick up again, and what was
  * exported. A first visit in a browser, with nothing to show yet, gets the introduction.
  */
-export function Home(props: { onBrowse: () => void; onShoot: () => void; onTether: () => void; onOpen: () => void }) {
-  const { onBrowse, onShoot, onTether, onOpen } = props;
+export function Home(props: { onBrowse: () => void; onShoot: () => void; onTether: () => void; onId: () => void; onOpen: () => void }) {
+  const { onBrowse, onShoot, onTether, onId, onOpen } = props;
   const [photos, setPhotos] = useState<SavedPhoto[] | null>(null);
   const [exports, setExports] = useState<SavedExport[]>([]);
   const [view, setView] = useState<View>('photos');
@@ -84,7 +84,7 @@ export function Home(props: { onBrowse: () => void; onShoot: () => void; onTethe
   }, [photos, sort]);
 
   if (!photos) return <LibrarySkeleton />;
-  if (!isNative && !photos.length && !exports.length) return <Welcome onBrowse={onBrowse} onShoot={onShoot} onTether={onTether} />;
+  if (!isNative && !photos.length && !exports.length) return <Welcome onBrowse={onBrowse} onShoot={onShoot} onTether={onTether} onId={onId} />;
 
   const total = photos.reduce((sum, p) => sum + p.file.size, 0);
   const remove = async (photo: SavedPhoto) => {
@@ -129,6 +129,15 @@ export function Home(props: { onBrowse: () => void; onShoot: () => void; onTethe
           </button>
         </div>
       </header>
+
+      <button className="home-id" onClick={onId}>
+        <span aria-hidden>
+          <IdCard size={22} />
+        </span>
+        <b>Ảnh thẻ, giấy tờ</b>
+        <small>3x4, 4x6, hộ chiếu, visa. Tự căn mặt và thay phông.</small>
+        <ChevronRight size={18} aria-hidden />
+      </button>
 
       <div className="home-bar">
         <Choice

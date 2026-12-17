@@ -9,7 +9,7 @@ const FACING_KEY = 'editphoto.camera';
 /** The camera, filling the screen: frame, shoot, look at the picture, then edit it. */
 const TETHER = isNative ? 'Kết nối máy ảnh' : 'Chụp bằng điện thoại';
 
-export function Camera({ onShot, onClose, onTether }: { onShot: (file: File) => void; onClose: () => void; onTether: () => void }) {
+export function Camera({ onShot, onClose, onTether }: { onShot: (file: File) => void; onClose: () => void; onTether?: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const alive = useRef(true);
@@ -139,9 +139,11 @@ export function Camera({ onShot, onClose, onTether }: { onShot: (file: File) => 
         </button>
         {!shot && (
           <>
-            <button aria-label={TETHER} title={TETHER} disabled={count > 0} onClick={onTether}>
-              {isNative ? <Cable size={18} aria-hidden /> : <Smartphone size={18} aria-hidden />} Kết nối
-            </button>
+            {onTether && (
+              <button aria-label={TETHER} title={TETHER} disabled={count > 0} onClick={onTether}>
+                {isNative ? <Cable size={18} aria-hidden /> : <Smartphone size={18} aria-hidden />} Kết nối
+              </button>
+            )}
             <button
               aria-label={delay ? `Hẹn giờ ${delay} giây` : 'Hẹn giờ: tắt'}
               title="Hẹn giờ chụp"
