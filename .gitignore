@@ -6,3 +6,5 @@ public/mediapipe
 *.apk
 # the key that signs released apps: back it up somewhere safe, never commit it
 android/keys/
+# the private key that makes activation codes: back it up somewhere safe, never commit it
+license/

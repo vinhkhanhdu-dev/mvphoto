@@ -1,13 +1,14 @@
 {
   "name": "edit-photo",
   "private": true,
-  "version": "0.10.0",
+  "version": "0.11.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "license": "node scripts/license.mjs",
     "apk": "npm run build && cap sync android && node scripts/apk.mjs"
   },
   "dependencies": {

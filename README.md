@@ -11,6 +11,26 @@ npm test
 npm run build    # ra thư mục dist/
 ```
 
+## Kích hoạt bản quyền
+
+Mỗi máy (điện thoại có app, hoặc trình duyệt trên máy tính) cần một mã kích hoạt riêng. Chưa có mã hợp lệ thì app chỉ hiện màn hình kích hoạt.
+
+1. Người dùng mở app, sao chép hoặc gửi **mã máy** (dạng `XXXX-XXXX-XXXX-XXXX`).
+2. Trên máy tính có khóa bí mật, tạo mã kích hoạt:
+
+   ```sh
+   npm run license -- XXXX-XXXX-XXXX-XXXX                       # không hết hạn
+   npm run license -- XXXX-XXXX-XXXX-XXXX --days 365 --name "Studio An"
+   npm run license -- XXXX-XXXX-XXXX-XXXX --until 2027-12-31
+   ```
+
+3. Gửi lại dòng bắt đầu bằng `KVP1.`; người dùng dán vào app và bấm "Kích hoạt". Không cần mạng.
+
+- Khóa bí mật nằm ở `license/private.jwk` (không đưa lên git). **Sao lưu file này**: mất nó thì không tạo được mã mới cho các bản app đang phát hành. `npm run license -- init` chỉ chạy một lần, khi chưa có khóa; tạo khóa mới sẽ làm mọi mã cũ hết dùng được.
+- Mã máy lưu trong dữ liệu của app: gỡ app, xóa dữ liệu app hoặc xóa dữ liệu trình duyệt sẽ ra mã máy mới và cần mã kích hoạt mới. Cập nhật app thì giữ nguyên.
+- Mã có hạn hết hiệu lực sau ngày cuối; app kiểm tra lại mỗi khi được mở lại. Chỉnh lùi đồng hồ máy không kéo dài được hạn.
+- Ở màn Thư viện có dòng "Đã kích hoạt … · Đổi mã" để nhập mã gia hạn.
+
 ## Kết nối mạng
 
 Lần đầu dùng phần chân dung hoặc nền, trình duyệt tải hai mô hình AI (khoảng 20 MB) từ
@@ -86,6 +106,7 @@ Mở từ nút "Kết nối". Nối máy ảnh rời chỉ có trong app Android
 | `src/engine/shaders.ts` | Công thức xử lý ảnh trên GPU |
 | `src/engine/renderer.ts` | Thứ tự các bước: da, dáng mặt, màu, nền, cắt; có cache |
 | `src/engine/analyze.ts` | Tìm khuôn mặt, tách da và nền, tạo mask |
+| `src/license.ts`, `src/licenseState.ts` | Mã kích hoạt: định dạng, kiểm tra chữ ký, mã máy |
 | `src/engine/sky.ts` | Tìm bầu trời và các bầu trời có sẵn |
 | `src/engine/regions.ts` | Chỉnh từng vùng và chỉnh riêng từng người: tra cứu, hình học, nét cọ |
 | `src/engine/math.ts` | Hàm thuần: hình học, đường cong, mask, tự động cân sáng |

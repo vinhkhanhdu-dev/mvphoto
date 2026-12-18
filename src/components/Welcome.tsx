@@ -19,6 +19,7 @@ import after from '../assets/hero-after.webp';
 import before from '../assets/hero-before.webp';
 import mesh from '../assets/hero-mesh.svg';
 import { isNative } from '../media';
+import { LicenseLine } from './License';
 import { VersionLine } from './Update';
 
 const FEATURES = [
@@ -166,6 +167,7 @@ export function Welcome(props: { onBrowse: () => void; onShoot: () => void; onTe
         JPG, PNG, WebP, AVIF và RAW (CR2, CR3, NEF, ARW, DNG, RAF…). Chọn được nhiều ảnh cùng lúc.
       </p>
       <VersionLine />
+      <LicenseLine />
     </main>
   );
 }

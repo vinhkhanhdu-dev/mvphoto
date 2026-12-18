@@ -16,6 +16,7 @@ import { forget, isNative, shareFiles } from '../media';
 import { useStore } from '../store';
 import { Choice } from './controls';
 import { LibrarySkeleton } from './Loading';
+import { LicenseLine } from './License';
 import { VersionLine } from './Update';
 import { Welcome } from './Welcome';
 
@@ -260,6 +261,7 @@ export function Home(props: { onBrowse: () => void; onShoot: () => void; onTethe
         ))}
 
       <VersionLine />
+      <LicenseLine />
     </main>
   );
 }
