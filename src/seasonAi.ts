@@ -1,14 +1,16 @@
-// The season drawn anew by OpenAI through Codex, when the page runs on the computer (see server/openai.ts).
+// The season drawn anew by OpenAI through Codex on the computer (see server/openai.ts): by the page
+// opened there, or by the app on a phone paired with it (see aiLink.ts).
 // The AI draws the scene; the people are put back from the photo itself, at its own size, so that
 // faces and text are never redrawn. The result is a new photo; the original stays as it was.
+import { drawOnComputer, type Computer } from './aiLink';
 import { bestShift, edgeMap } from './engine/align';
 import { SEASONS, type SeasonKind } from './engine/season';
-import { getAnalysis, openBitmap } from './media';
+import { getAnalysis, isNative, openBitmap } from './media';
 import type { Photo } from './store';
 
 const OPENAI_URL = `${import.meta.env.BASE_URL}api/openai`;
-/** Larger photos are put together at this size on their long side. */
-const MOST = 8192;
+/** Larger photos are put together at this size on their long side; a phone has less memory for it. */
+const MOST = isNative ? 4096 : 8192;
 /** The sizes the image tool draws: wide, tall, square. */
 const SIZES = [
   [1536, 1024],
@@ -23,7 +25,7 @@ const REACH = 6;
 const ALIKE = 0.3;
 
 const PROBLEMS: Record<string, string> = {
-  login: 'OpenAI yêu cầu đăng nhập lại.',
+  login: 'OpenAI yêu cầu đăng nhập lại (trên máy tính).',
   limit: 'Tài khoản OpenAI đã hết lượt tạo ảnh. Hãy thử lại sau.',
   crowded: 'OpenAI đang quá tải. Lát nữa hãy thử lại.',
   failed: 'Codex không vẽ được ảnh này. Hãy thử lại.',
@@ -78,10 +80,32 @@ function peopleMask(mask: Uint8Array, w: number, h: number) {
   return count > w * h * 0.005 ? canvas : null;
 }
 
-/** A copy of the photo in the other season, the size of the photo, as a file named after it. */
-export async function seasonByAi(photo: Photo, kind: SeasonKind, signal: AbortSignal): Promise<SeasonResult> {
+const toBase64 = async (blob: Blob) => {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+};
+
+/** The PNG drawn in the season, as base64: by this page's own server, or by a computer the phone is paired with. */
+async function drawn(png: Blob, kind: SeasonKind, signal: AbortSignal, computer?: Computer) {
+  const answer = computer
+    ? await drawOnComputer(computer, await toBase64(png), kind)
+    : await fetch(`${OPENAI_URL}/season?kind=${kind}`, { method: 'POST', body: png, signal }).then(
+        async (r) => ({ ok: r.ok, ...((await r.json().catch(() => ({}))) as { image?: string; error?: string }) }),
+      );
+  signal.throwIfAborted();
+  if ('image' in answer && answer.image && (!('ok' in answer) || answer.ok)) return answer.image;
+  throw new SeasonAiError(('error' in answer && answer.error) || 'failed');
+}
+
+/**
+ * A copy of the photo in the other season, the size of the photo, as a file named after it.
+ * Drawn by the computer this page runs on, or on a phone by the computer it is paired with.
+ */
+export async function seasonByAi(photo: Photo, kind: SeasonKind, signal: AbortSignal, computer?: Computer): Promise<SeasonResult> {
   const full = await openBitmap(photo.file, MOST);
-  let drawn: ImageBitmap | null = null;
+  let picture: ImageBitmap | null = null;
   try {
     const [fw, fh] = [full.width, full.height];
     const [W, H] = fw / fh > 1.2 ? SIZES[0] : fh / fw > 1.2 ? SIZES[1] : SIZES[2];
@@ -97,17 +121,15 @@ export async function seasonByAi(photo: Photo, kind: SeasonKind, signal: AbortSi
     sg.filter = 'none';
     sg.drawImage(full, px, py, pw, ph);
 
-    const response = await fetch(`${OPENAI_URL}/season?kind=${kind}`, { method: 'POST', body: await toBlob(sent, 'image/png'), signal });
-    const answer = (await response.json().catch(() => ({}))) as { image?: string; error?: string };
-    if (!response.ok || !answer.image) throw new SeasonAiError(answer.error ?? 'failed');
-    drawn = await createImageBitmap(await (await fetch(`data:image/png;base64,${answer.image}`)).blob());
-    const crop = { x: (px * drawn.width) / W, y: (py * drawn.height) / H, w: (pw * drawn.width) / W, h: (ph * drawn.height) / H };
+    const image = await drawn(await toBlob(sent, 'image/png'), kind, signal, computer);
+    picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${image}`)).blob());
+    const crop = { x: (px * picture.width) / W, y: (py * picture.height) / H, w: (pw * picture.width) / W, h: (ph * picture.height) / H };
 
     // Does the drawn scene lie where the photo's does? Compared small, by their edges.
     const [cw, ch] = [COMPARE, Math.max(16, Math.round((COMPARE * fh) / fw))];
     const hit = bestShift(
       edgeMap(greyOf(full, 0, 0, fw, fh, cw, ch), cw, ch),
-      edgeMap(greyOf(drawn, crop.x, crop.y, crop.w, crop.h, cw, ch), cw, ch),
+      edgeMap(greyOf(picture, crop.x, crop.y, crop.w, crop.h, cw, ch), cw, ch),
       cw,
       ch,
       REACH,
@@ -117,8 +139,8 @@ export async function seasonByAi(photo: Photo, kind: SeasonKind, signal: AbortSi
     // The drawn scene at the photo's size, moved onto the photo; unmoved underneath to fill the edge.
     const [out, og] = canvasOf(fw, fh);
     og.imageSmoothingQuality = 'high';
-    og.drawImage(drawn, crop.x, crop.y, crop.w, crop.h, 0, 0, fw, fh);
-    if (lined && (hit.dx || hit.dy)) og.drawImage(drawn, crop.x, crop.y, crop.w, crop.h, (hit.dx * fw) / cw, (hit.dy * fh) / ch, fw, fh);
+    og.drawImage(picture, crop.x, crop.y, crop.w, crop.h, 0, 0, fw, fh);
+    if (lined && (hit.dx || hit.dy)) og.drawImage(picture, crop.x, crop.y, crop.w, crop.h, (hit.dx * fw) / cw, (hit.dy * fh) / ch, fw, fh);
 
     let people: SeasonResult['people'] = 'none';
     const analysis = await getAnalysis(photo).catch(() => null);
@@ -140,6 +162,6 @@ export async function seasonByAi(photo: Photo, kind: SeasonKind, signal: AbortSi
     return { file: new File([await toBlob(out, 'image/jpeg', 0.92)], name, { type: 'image/jpeg' }), people };
   } finally {
     full.close();
-    drawn?.close();
+    picture?.close();
   }
 }

@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { needsAnalysis, type Crop, type Edit, type Point, type Stroke } from '../engine/edit';
 import { clamp, orientedSize, outputSize } from '../engine/math';
 import { frameSpan, isPlain } from '../engine/regions';
-import { Renderer } from '../engine/renderer';
+import { KEEP_MARK, Renderer } from '../engine/renderer';
 import { getAnalysis, getBackground, getPreview, getSkyImage, planHeal, updateThumb } from '../media';
 import { publishFrame, useScopes } from '../scopeStore';
 import { currentPhoto, useStore } from '../store';
@@ -106,13 +106,19 @@ export const Viewer = memo(function Viewer() {
   const area = useStore((s) => s.region);
   const region = tab === 'region' && !showOriginal ? edit?.regions.find((r) => r.id === area.id) : undefined;
   const [live, setLive] = useState<Stroke | null>(null);
+  // Or the part the seasons keep, with the stroke being painted on it.
+  const keepBrush = useStore((s) => s.keepBrush);
+  const keeping =
+    tab === 'season' && !!keepBrush.paint && ready && !showOriginal && !!edit && (edit.season?.kind ?? 'none') !== 'none';
   const shown: Edit | undefined =
     edit && cropping
       ? { ...edit, crop: { ...edit.crop, ...FULL_FRAME } }
-      : edit && region && live
-        ? { ...edit, regions: edit.regions.map((r) => (r === region ? { ...r, strokes: [...r.strokes, live] } : r)) }
-        : edit;
-  const marked = region && (area.peek || live || isPlain(region)) ? region.id : null;
+      : edit && keeping && live
+        ? { ...edit, season: { ...edit.season, keep: [...(edit.season.keep ?? []), live] } }
+        : edit && region && live
+          ? { ...edit, regions: edit.regions.map((r) => (r === region ? { ...r, strokes: [...r.strokes, live] } : r)) }
+          : edit;
+  const marked = keeping ? KEEP_MARK : region && (area.peek || live || isPlain(region)) ? region.id : null;
 
   const draw = (e: Edit, amount: number, mark: string | null = null) => {
     try {
@@ -243,9 +249,9 @@ export const Viewer = memo(function Viewer() {
   // ------------------------------------------------------------ healing brush
 
   const brush = useStore((s) => s.brush);
-  const painting = !!region && !!area.paint && ready;
+  const painting = (!!region && !!area.paint && ready) || keeping;
   const brushing = (brush.on && tab === 'heal' && ready && !showOriginal) || painting;
-  const brushSize = painting ? area.size : brush.size;
+  const brushSize = keeping ? keepBrush.size : painting ? area.size : brush.size;
   const ring = useRef<HTMLDivElement>(null);
   /** The stroke being painted, in 0..1 of the frame. */
   const stroke = useRef<Point[] | null>(null);
@@ -271,7 +277,7 @@ export const Viewer = memo(function Viewer() {
     const at = renderer.current?.locate(edit!, u, v);
     if (!at) return;
     setLive((old) => {
-      if (!old) return { r: reach, erase: area.paint === 'erase', points: [at] };
+      if (!old) return { r: reach, erase: keeping ? keepBrush.paint === 'free' : area.paint === 'erase', points: [at] };
       const last = old.points[old.points.length - 1];
       // Closer points would not show, only make the photo larger to store.
       return Math.hypot(at[0] - last[0], at[1] - last[1]) < reach * 0.12 ? old : { ...old, points: [...old.points, at] };
@@ -329,7 +335,8 @@ export const Viewer = memo(function Viewer() {
         release(e);
         if (!stroke.current) return;
         if (!painting) return void finishStroke();
-        if (live) useStore.getState().addStroke(region.id, live);
+        if (live && keeping) useStore.getState().addKeepStroke(live);
+        else if (live && region) useStore.getState().addStroke(region.id, live);
         dropStroke();
       }}
       onPointerCancel={(e) => {

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain HTTP is allowed for the computer on the same Wi-Fi that draws seasons with its AI
+     (src/aiLink.ts): it has no certificate, and is reached by an address the user types. Android
+     cannot narrow this to the local network, so the app itself only ever sends there what the
+     user asks for: everything else (updates from GitHub) is HTTPS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

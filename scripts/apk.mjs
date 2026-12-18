@@ -3,10 +3,24 @@
 //   node scripts/apk.mjs          KVPhoto (npm run apk)
 //   node scripts/apk.mjs admin    KVPhoto Admin (npm run apk:admin, which first puts its web part in place)
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { MODELS } from './models.mjs';
 
 const role = process.argv[2] === 'admin' ? 'admin' : 'customer';
+
+// KVPhoto finds people and faces without a connection only if the models are inside the app.
+if (role === 'customer') {
+  for (const { file, sha256 } of MODELS) {
+    const path = `android/app/src/main/assets/public/mediapipe/models/${file}`;
+    const ok = existsSync(path) && createHash('sha256').update(readFileSync(path)).digest('hex') === sha256;
+    if (!ok) {
+      console.error(`${path} is missing or damaged. Connect to the internet and run npm run apk again.`);
+      process.exit(1);
+    }
+  }
+}
 const Role = role[0].toUpperCase() + role.slice(1);
 const release = existsSync('android/keys/keystore.properties');
 const kind = release ? 'release' : 'debug';

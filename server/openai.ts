@@ -2,9 +2,10 @@
 // studio version of a portrait, or a photo in another season, with OpenAI through the Codex command, signed in with the user's own
 // ChatGPT account, so the page never sees a key. Not part of the built site: elsewhere it is absent.
 import { spawn } from 'node:child_process';
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import { homedir, tmpdir } from 'node:os';
+import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
+import { homedir, hostname, networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
 
@@ -127,6 +128,8 @@ const reply = (res: ServerResponse, status: number, body: object) => {
 };
 
 async function read(req: IncomingMessage) {
+  const length = Number(req.headers['content-length'] ?? 0);
+  if (length > LIMIT) return null;
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of req) {
@@ -240,11 +243,166 @@ const AT_ONCE = 3;
 let working = 0;
 const waiting: (() => void)[] = [];
 
+/** Runs `job` when there is room for it. */
+async function inTurn<T>(job: () => Promise<T>) {
+  if (working >= AT_ONCE) await new Promise<void>((go) => waiting.push(go));
+  working++;
+  try {
+    return await job();
+  } finally {
+    working--;
+    waiting.shift()?.();
+  }
+}
+
+const isPng = (image: Buffer | null): image is Buffer => !!image && image.length >= 24 && image.readUInt32BE(0) === 0x89504e47;
+
+/** The photo in another season, drawn in turn. */
+const inSeason = (image: Buffer, kind: string, stop: AbortSignal) =>
+  inTurn(async () => {
+    if (stop.aborted) return { error: 'failed' };
+    const result = await draw(image, seasonPrompt(SEASONS[kind], drawnSize(image)), AbortSignal.any([stop, AbortSignal.timeout(PHOTO_TIME)]));
+    return 'error' in result ? result : { image: result.made.toString('base64') };
+  });
+
+// ---------------------------------------------------------------- phones on the Wi-Fi
+
+// The app on a phone has no Codex of its own. When the user says so on this computer, it may ask
+// this one, over the Wi-Fi, on a port of its own that serves nothing else: the page and its code
+// stay on this computer only. Who knocks proves to know the code shown here, without sending it.
+const SHARE_PORT = 47822;
+const SHARE_MARK = 'KVPhotoAI1';
+/** Wrong proofs before the sharing ends by itself, so that the code cannot be guessed. */
+const WRONG = 8;
+/** Unused this long, the sharing ends by itself. */
+const IDLE = 3 * 3600_000;
+
+interface Share {
+  server: HttpServer;
+  code: string;
+  nonces: Set<string>;
+  tokens: Set<string>;
+  phones: string[];
+  wrong: number;
+  drawn: number;
+  busy: number;
+  used: number;
+}
+let share: Share | null = null;
+/** Why the last sharing ended without being asked to, for the page to say. */
+let ended: 'locked' | 'idle' | 'port' | null = null;
+
+const addresses = () =>
+  Object.values(networkInterfaces())
+    .flat()
+    .filter((a) => a && a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.'))
+    .map((a) => a!.address);
+
+const shareState = () =>
+  share
+    ? { on: true, code: share.code, port: SHARE_PORT, addresses: addresses(), phones: share.phones, drawn: share.drawn, busy: share.busy }
+    : { on: false, ended };
+
+function stopSharing(why: typeof ended = null) {
+  ended = why;
+  share?.server.close();
+  share?.server.closeAllConnections();
+  share = null;
+}
+
+function startSharing() {
+  return new Promise<void>((resolve) => {
+    stopSharing();
+    const server = createServer((req, res) => {
+      lan(req, res).catch((e) => {
+        console.error('[openai] phone', e);
+        if (!res.headersSent) reply(res, 500, { error: 'failed' });
+      });
+    });
+    const now: Share = { server, code: String(randomInt(100000, 1000000)), nonces: new Set(), tokens: new Set(), phones: [], wrong: 0, drawn: 0, busy: 0, used: Date.now() };
+    server.requestTimeout = PHOTO_TIME + 60_000;
+    server.once('error', (e) => {
+      console.error('[openai] phone sharing', e);
+      if (share === now) stopSharing('port');
+      resolve();
+    });
+    server.listen(SHARE_PORT, '0.0.0.0', () => {
+      share = now;
+      ended = null;
+      resolve();
+    });
+  });
+}
+
+setInterval(() => share && share.busy === 0 && Date.now() - share.used > IDLE && stopSharing('idle'), 60_000).unref();
+
+const proofOf = (code: string, nonce: string) => createHmac('sha256', code).update(Buffer.from(nonce, 'hex')).digest();
+
+/** What a phone asks of this computer. */
+async function lan(req: IncomingMessage, res: ServerResponse) {
+  const now = share;
+  if (!now) return reply(res, 410, { error: 'unpaired' });
+  const { pathname, searchParams } = new URL(req.url!, 'http://phone');
+  if (req.method === 'GET' && pathname === '/hello') {
+    const nonce = randomBytes(16).toString('hex');
+    now.nonces.add(nonce);
+    if (now.nonces.size > 32) now.nonces.delete(now.nonces.values().next().value!);
+    return reply(res, 200, { mark: SHARE_MARK, nonce, name: hostname() });
+  }
+  if (req.method === 'POST' && pathname === '/enter') {
+    const nonce = searchParams.get('nonce') ?? '';
+    const proof = Buffer.from(searchParams.get('proof') ?? '', 'hex');
+    if (!now.nonces.delete(nonce)) return reply(res, 400, { error: 'failed' });
+    if (proof.length !== 32 || !timingSafeEqual(proof, proofOf(now.code, nonce))) {
+      // Ended once the answer is out, so that this phone too is told the code was wrong.
+      if (++now.wrong >= WRONG) res.once('finish', () => share === now && stopSharing('locked'));
+      return reply(res, 403, { error: 'code' });
+    }
+    const token = randomBytes(16).toString('hex');
+    now.tokens.add(token);
+    const phone = (searchParams.get('name') ?? '').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40) || 'Điện thoại';
+    now.phones = [...now.phones.filter((p) => p !== phone), phone].slice(-5);
+    now.used = Date.now();
+    return reply(res, 200, { token, name: hostname() });
+  }
+  const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
+  if (!now.tokens.has(token)) return reply(res, 401, { error: 'unpaired' });
+  now.used = Date.now();
+  if (req.method === 'GET' && pathname === '/status') return reply(res, 200, await status());
+  const kind = searchParams.get('kind') ?? '';
+  if (req.method !== 'POST' || pathname !== '/season' || !Object.hasOwn(SEASONS, kind)) return reply(res, 404, { error: 'failed' });
+  const body = await read(req);
+  let image: Buffer | null = null;
+  try {
+    image = body && Buffer.from((JSON.parse(body.toString('utf8')) as { image?: string }).image ?? '', 'base64');
+  } catch {
+    image = null;
+  }
+  if (!isPng(image)) return reply(res, 400, { error: 'failed' });
+  const stop = new AbortController();
+  res.on('close', () => stop.abort());
+  now.busy++;
+  try {
+    const result = await inSeason(image, kind, stop.signal);
+    if ('image' in result) now.drawn++;
+    reply(res, 'image' in result ? 200 : 502, result);
+  } finally {
+    now.busy--;
+    now.used = Date.now();
+  }
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse) {
   if (!trusted(req)) return reply(res, 403, { error: 'failed' });
   const { pathname, searchParams } = new URL(req.url!, 'http://localhost');
   if (req.method === 'GET' && pathname === '/') return reply(res, 200, await status());
+  if (req.method === 'GET' && pathname === '/share') return reply(res, 200, shareState());
   if (req.method !== 'POST') return reply(res, 404, { error: 'failed' });
+  if (pathname === '/share') {
+    if (searchParams.get('on') === '1') await startSharing();
+    else stopSharing();
+    return reply(res, 200, shareState());
+  }
 
   const stop = new AbortController();
   // The page was closed, or the user gave up.
@@ -261,25 +419,24 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   const season = pathname === '/season' && Object.hasOwn(SEASONS, kind);
   if (!photo && !season) return reply(res, 400, { error: 'failed' });
   const image = await read(req);
-  if (!image || image.length < 24 || image.readUInt32BE(0) !== 0x89504e47) return reply(res, 400, { error: 'failed' });
-  if (working >= AT_ONCE) await new Promise<void>((go) => waiting.push(go));
-  working++;
-  try {
-    if (stop.signal.aborted) return;
-    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(PHOTO_TIME)]);
-    const input = season ? seasonPrompt(SEASONS[kind], drawnSize(image)) : prompt(task === 'wish' ? wished(wish) : CHANGES[task], KEYS[key]);
-    const result = await draw(image, input, signal);
-    if ('error' in result) reply(res, 502, result);
-    else reply(res, 200, season ? { image: result.made.toString('base64') } : { image: result.made.toString('base64'), flaws: flaws(result.output) });
-  } finally {
-    working--;
-    waiting.shift()?.();
+  if (!isPng(image)) return reply(res, 400, { error: 'failed' });
+  if (season) {
+    const result = await inSeason(image, kind, stop.signal);
+    return reply(res, 'image' in result ? 200 : 502, result);
   }
+  await inTurn(async () => {
+    if (stop.signal.aborted) return;
+    const result = await draw(image, prompt(task === 'wish' ? wished(wish) : CHANGES[task], KEYS[key]), AbortSignal.any([stop.signal, AbortSignal.timeout(PHOTO_TIME)]));
+    if ('error' in result) reply(res, 502, result);
+    else reply(res, 200, { image: result.made.toString('base64'), flaws: flaws(result.output) });
+  });
 }
 
-type Server = { middlewares: { use: (path: string, f: (req: IncomingMessage, res: ServerResponse) => void) => void } };
+type Server = { middlewares: { use: (path: string, f: (req: IncomingMessage, res: ServerResponse) => void) => void }; httpServer?: { once: (event: 'close', f: () => void) => void } | null };
 // Returns nothing: Vite would run what comes back once more.
-const install = ({ middlewares }: Server): void => {
+const install = ({ middlewares, httpServer }: Server): void => {
+  // The sharing ends with the server, and a restart of it (an edit of this file) starts without.
+  httpServer?.once('close', () => stopSharing());
   middlewares.use(PATH, (req, res) => {
     handle(req, res).catch((e) => {
       console.error('[openai]', e);

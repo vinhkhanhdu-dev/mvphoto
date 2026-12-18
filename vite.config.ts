@@ -1,5 +1,6 @@
 // Copied on every start: npm install scripts may be disabled on this machine.
 import './scripts/copy-wasm.mjs';
+import './scripts/models.mjs';
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';

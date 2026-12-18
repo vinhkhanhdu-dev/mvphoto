@@ -259,6 +259,7 @@ input::placeholder { color: #6f8078; }
 .hint { color: var(--muted); font-size: 12px; }
 .note { padding: 9px 11px; margin-bottom: 6px; border-radius: var(--radius); background: var(--raised); font-size: 12.5px; }
 .note-error { background: #4a2219; }
+.note-warn { background: #3f3514; }
 .note .link { color: inherit; }
 
 .curve svg { display: block; width: 100%; aspect-ratio: 1; overflow: visible; border-radius: 4px; background: var(--stage); cursor: crosshair; touch-action: none; }
@@ -1328,6 +1329,16 @@ button:active:not(:disabled), .button:active { transform: scale(0.96); }
 .season-ai-busy { display: flex; align-items: center; gap: 10px; padding: 9px 6px 9px 12px; border-radius: var(--radius); background: rgb(var(--accent-rgb) / 0.1); color: var(--accent); font-size: 13px; }
 .season-ai-busy span { flex: 1; }
 .season-ai-busy span, .season-ai-busy { font-variant-numeric: tabular-nums; }
+.season-share { display: grid; gap: 8px; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.season-share h4 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 13px; font-weight: 600; }
+.season-share h4 svg { color: var(--accent); }
+.season-share-code { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: baseline; margin: 0; padding: 10px 12px; border-radius: var(--radius); background: rgb(var(--accent-rgb) / 0.08); }
+.season-share-code dt { color: var(--muted); font-size: 12px; }
+.season-share-code dd { margin: 0; font-size: 15px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; user-select: all; }
+.season-share-code .code { color: var(--accent); font-size: 22px; font-weight: 700; letter-spacing: 0.18em; }
+.season-ai-computer { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; }
+.season-ai-computer > svg { flex: none; color: var(--accent); }
+.season-ai-computer span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 /* KVPhoto Admin (admin.html, its own app): amber instead of green, so the two apps are never mixed up. */
 html.admin-app { --accent: #ffc14d; --accent-rgb: 255 193 77; --on-accent: #1d1300; --fill: #ffc14d; }
@@ -1385,3 +1396,10 @@ input.admin-machine { font-size: 16px !important; font-weight: 600; text-transfo
 .admin-warn { display: flex; gap: 8px; align-items: flex-start; background: rgb(233 182 58 / 0.12) !important; color: #f3d48a; }
 .admin-warn svg { flex: none; margin-top: 1px; }
 .admin-file { display: flex; justify-content: center; align-items: center; gap: 8px; min-height: 44px; border-radius: 22px; background: var(--raised); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.45); color: var(--accent); font-weight: 600; cursor: pointer; }
+
+/* Bốn mùa: vùng giữ nguyên */
+.season-keep { display: grid; gap: 8px; margin-top: 10px; }
+.season-keep > p { margin: 0; }
+.season-keep svg { vertical-align: -2px; }
+.season-keep-end { display: flex; gap: 6px; }
+.season-keep-end button { flex: 1; min-height: 36px; }

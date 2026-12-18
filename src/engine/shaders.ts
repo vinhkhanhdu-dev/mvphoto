@@ -410,10 +410,18 @@ void main() {
  * and sharp, near ones large and out of focus, as through a lens.
  */
 export const SEASON = `${HEAD}${NOISE}${HSV}
-uniform sampler2D u_img, u_maskB, u_maskD;
+uniform sampler2D u_img, u_keep, u_maskD;
 uniform vec2 u_aspect;
 uniform int u_kind; // 1 spring, 2 summer, 3 autumn, 4 winter
 uniform float u_amount, u_fall, u_seed;
+// From the season's config (season.ts, seasonUniforms).
+uniform vec2 u_grade, u_skyLift;          // saturation, contrast; sky brightness base, slope
+uniform vec3 u_gradeMul, u_gradeAdd;
+uniform vec4 u_light, u_sky, u_water;     // colour, amount
+uniform vec4 u_green;                     // hue 0..1, how far, saturation, value
+uniform vec4 u_haze;                      // colour, amount near
+uniform float u_share, u_hazeFar;
+uniform vec3 u_palette[6], u_fallColors[4];
 
 vec3 grade(vec3 c, float sat, vec3 mul, vec3 add, float con) {
   c = mix(vec3(luma(c)), c, sat);
@@ -483,9 +491,9 @@ vec3 falling(vec3 r, vec2 p, float fall, float salt) {
     vec3 h = piece(p, cells[l], sizes[l], shares[l] * fall, shape, blurs[l], salt + float(l) * 50.0);
     if (h.x <= 0.0) continue;
     vec3 c;
-    if (shape == 0) c = vec3(0.97, 0.98, 1.0);
-    else if (shape == 1) c = mix(vec3(1.0, 0.72, 0.82), vec3(1.0, 0.93, 0.95), h.y) * h.z;
-    else c = (h.y < 0.3 ? vec3(0.72, 0.16, 0.07) : h.y < 0.6 ? vec3(0.86, 0.36, 0.08) : h.y < 0.85 ? vec3(0.92, 0.62, 0.14) : vec3(0.55, 0.3, 0.12)) * h.z;
+    if (shape == 0) c = u_fallColors[0];
+    else if (shape == 1) c = mix(u_fallColors[0], u_fallColors[1], h.y) * h.z;
+    else c = (h.y < 0.3 ? u_fallColors[0] : h.y < 0.6 ? u_fallColors[1] : h.y < 0.85 ? u_fallColors[2] : u_fallColors[3]) * h.z;
     // Far pieces take a little of the air's colour.
     if (l == 0) c = mix(c, r, 0.18);
     r = mix(r, c, h.x * alphas[l]);
@@ -507,10 +515,18 @@ float reflection(vec2 uv) {
   return smoothstep(0.4, 0.6, uv.y) * most;
 }
 
+vec3 seasonGrade(vec3 c) {
+  return grade(c, u_grade.x, u_gradeMul, u_gradeAdd, u_grade.y);
+}
+vec3 skyColor(float y) {
+  return u_sky.rgb * (u_skyLift.x + u_skyLift.y * y);
+}
+
 void main() {
   vec4 old = texture(u_img, v_uv);
   vec3 c = old.rgb;
-  float person = smoothstep(0.25, 0.75, texture(u_maskB, v_uv).b);
+  // The kept part: people, and what the user painted. 1 there means the photo exactly as it is.
+  float person = texture(u_keep, v_uv).r;
   float sky = smoothstep(0.2, 0.8, texture(u_maskD, v_uv).r) * (1.0 - person);
   float scene = (1.0 - person) * (1.0 - sky);
   vec3 hsv = rgb2hsv(clamp(c, 0.0, 1.0));
@@ -537,7 +553,7 @@ void main() {
   // Still water: blue-green to blue, low in the frame.
   float water = scene * (1.0 - leaf) * smoothstep(150.0, 168.0, hue) * (1.0 - smoothstep(210.0, 230.0, hue))
     * smoothstep(0.12, 0.25, hsv.y) * smoothstep(0.4, 0.6, v_uv.y);
-  float around = 1.0 - 0.6 * person; // people get only a little of the season's light
+  float around = 1.0 - 0.6 * person; // the soft edge of a person gets less of the season's light
   // The season's light comes from the upper right, where the sun is put in summer.
   vec2 sun = p - vec2(u_aspect.x * 0.85, 0.0);
   float lit = exp(-dot(sun, sun) / 0.7);
@@ -545,60 +561,61 @@ void main() {
   vec3 r = c;
   if (u_kind == 1) {
     // Spring: about half the trees in blossom, in clusters of flowers; the rest fresh green.
-    float blooming = step(0.45, one);
+    float blooming = step(1.0 - u_share, one);
     float flowers = smoothstep(0.3, 0.55, fbm(s * 90.0) * 0.7 + shade * 0.45);
-    vec3 pink = mix(mix(vec3(0.9, 0.58, 0.68), vec3(0.98, 0.78, 0.84), two), vec3(1.0, 0.94, 0.95), smoothstep(0.35, 0.95, shade));
-    vec3 fresh = hsv2rgb(vec3(mix(hsv.x, 95.0 / 360.0, 0.5), hsv.y * 0.9, min(1.0, hsv.z * 1.12)));
+    vec3 pink = mix(mix(u_palette[0], u_palette[1], two), u_palette[2], smoothstep(0.35, 0.95, shade));
+    vec3 fresh = hsv2rgb(vec3(mix(hsv.x, u_green.x, u_green.y), hsv.y * u_green.z, min(1.0, hsv.z * u_green.w)));
     r = mix(r, fresh, leaf);
     r = mix(r, pink * (0.62 + 0.45 * shade), leaf * blooming * flowers * 0.95);
-    r = mix(r, grade(r, 0.9, vec3(1.02, 1.0, 1.01), vec3(0.04, 0.03, 0.04), 0.92), around);
-    r = mix(r, 1.0 - (1.0 - min(r, 1.0)) * (1.0 - vec3(1.0, 0.9, 0.94) * 0.16 * lit), around);
-    r = mix(r, mix(r, vec3(0.8, 0.87, 0.97), 0.3), sky);
-    r = mix(r, mix(r, pink, 0.08), water);
+    r = mix(r, seasonGrade(r), around);
+    r = mix(r, 1.0 - (1.0 - min(r, 1.0)) * (1.0 - u_light.rgb * u_light.a * lit), around);
+    r = mix(r, mix(r, skyColor(y), u_sky.a), sky);
+    r = mix(r, mix(r, pink, u_water.a), water);
   } else if (u_kind == 2) {
     // Summer: deep green, a clear blue sky, strong warm light and the sun in a top corner.
-    r = mix(r, hsv2rgb(vec3(mix(hsv.x, 112.0 / 360.0, 0.4), min(1.0, hsv.y * 1.35), hsv.z * 0.98)), leaf);
+    r = mix(r, hsv2rgb(vec3(mix(hsv.x, u_green.x, u_green.y), min(1.0, hsv.y * u_green.z), hsv.z * u_green.w)), leaf);
     // Only where the sky is surely sky: snow and pale peaks at its edge stay their own colour.
-    r = mix(r, mix(r, vec3(0.2, 0.46, 0.9) * (0.55 + 0.7 * y), 0.24), sky * smoothstep(0.55, 0.95, texture(u_maskD, v_uv).r));
-    r = mix(r, grade(r, 1.12, vec3(1.04, 1.01, 0.94), vec3(0.0), 1.08), around);
-    r = mix(r, r * vec3(1.08, 1.03, 0.9), lit * 0.5 * around);
-    r = mix(r, r * vec3(0.92, 1.0, 1.08), water * 0.4);
+    r = mix(r, mix(r, skyColor(y), u_sky.a), sky * smoothstep(0.55, 0.95, texture(u_maskD, v_uv).r));
+    r = mix(r, seasonGrade(r), around);
+    r = mix(r, r * u_light.rgb, lit * u_light.a * around);
+    r = mix(r, r * u_water.rgb, water * u_water.a);
     float glow = exp(-dot(sun, sun) / 0.25) * u_fall, core = exp(-dot(sun, sun) / 0.012) * u_fall;
-    r = mix(r, vec3(1.0, 0.84, 0.52), glow * 0.6);
-    r = mix(r, vec3(1.0, 0.98, 0.9), core * 0.8);
+    r = mix(r, u_palette[0], glow * 0.6);
+    r = mix(r, u_palette[1], core * 0.8);
   } else if (u_kind == 3) {
     // Autumn: each tree its own red, orange or gold, a few still green; low golden light.
     float t = mix(one, fbm(s * 5.0), 0.3);
-    vec3 tone = t < 0.3 ? mix(vec3(0.6, 0.1, 0.05), vec3(0.78, 0.2, 0.07), t / 0.3)
-      : t < 0.6 ? mix(vec3(0.82, 0.3, 0.08), vec3(0.9, 0.48, 0.1), (t - 0.3) / 0.3)
-      : mix(vec3(0.9, 0.6, 0.14), vec3(0.94, 0.74, 0.24), (t - 0.6) / 0.4);
-    float turned = 1.0 - 0.8 * step(0.9, two);
+    vec3 tone = t < 0.3 ? mix(u_palette[0], u_palette[1], t / 0.3)
+      : t < 0.6 ? mix(u_palette[2], u_palette[3], (t - 0.3) / 0.3)
+      : mix(u_palette[4], u_palette[5], (t - 0.6) / 0.4);
+    float turned = 1.0 - 0.8 * step(u_share, two);
     // Inside a tree, some leaves catch more light than others.
     float speckle = 0.85 + 0.3 * fbm(s * 120.0);
     r = mix(r, tone * (0.22 + 1.3 * shade) * speckle, leaf * turned);
-    r = mix(r, grade(r, 1.05, vec3(1.06, 1.0, 0.86), vec3(0.015, 0.005, 0.0), 1.04), 1.0 - 0.65 * person);
-    r = mix(r, r * vec3(1.18, 0.98, 0.72), lit * 0.55 * around);
-    r = mix(r, mix(r, vec3(0.98, 0.84, 0.66) * (0.7 + 0.4 * y), 0.25), sky);
+    r = mix(r, seasonGrade(r), around);
+    r = mix(r, r * u_light.rgb, lit * u_light.a * around);
+    r = mix(r, mix(r, skyColor(y), u_sky.a), sky);
     // The water mirrors the warm trees and the low sun.
-    r = mix(r, r * vec3(1.25, 0.95, 0.62), water * (0.35 + 0.3 * lit));
+    r = mix(r, r * u_water.rgb, water * (u_water.a + 0.3 * lit));
   } else if (u_kind == 4) {
     // Winter: trees lose their colour under clumps of snow, snow lies on the ground, a pale sky.
-    vec3 snow = vec3(0.93, 0.96, 1.0) * (0.78 + 0.22 * shade);
+    vec3 snow = u_palette[0] * (0.78 + 0.22 * shade);
     float frost = smoothstep(0.42, 0.6, fbm(s * 60.0) * 0.75 + shade * 0.4 + one * 0.12);
-    r = mix(r, vec3(y) * vec3(0.85, 0.9, 1.0) * 0.8, leaf * 0.85);
+    r = mix(r, vec3(y) * u_palette[1], leaf * 0.85);
     r = mix(r, snow, leaf * frost);
     float ground = scene * (1.0 - leaf) * (1.0 - water) * (1.0 - reflection(v_uv)) * (1.0 - smoothstep(0.25, 0.4, hsv.y)) * smoothstep(0.55, 0.85, v_uv.y) * smoothstep(0.5, 0.62, fbm(s * 30.0 + 5.0) + 0.3 * y);
     r = mix(r, snow, ground * 0.8);
-    r = mix(r, grade(r, 0.55, vec3(0.95, 1.0, 1.07), vec3(0.03, 0.04, 0.06), 0.9), 1.0 - 0.55 * person);
-    r = mix(r, vec3(0.8, 0.84, 0.89) * (0.85 + 0.25 * y), 0.7 * sky);
-    r = mix(r, grade(r, 0.4, vec3(0.9, 0.97, 1.06), vec3(0.02, 0.03, 0.05), 0.85), water * 0.6);
+    r = mix(r, seasonGrade(r), around);
+    r = mix(r, skyColor(y), u_sky.a * sky);
+    r = mix(r, grade(r, 0.4, u_water.rgb, vec3(0.02, 0.03, 0.05), 0.85), water * u_water.a);
     // Cold air: the distance, up the frame, fades into a pale haze.
-    r = mix(r, vec3(0.88, 0.92, 0.97), scene * (0.06 + 0.14 * (1.0 - v_uv.y)));
+    r = mix(r, u_haze.rgb, scene * (u_haze.a + (u_hazeFar - u_haze.a) * (1.0 - v_uv.y)));
   }
   r = mix(c, r, u_amount);
   float fall = u_fall * u_amount;
   if (fall > 0.0 && u_kind != 2) r = falling(r, p, fall, floor(u_seed) * 7.0);
-  o = vec4(max(r, 0.0), old.a);
+  // Last of all, so that nothing (light, sun, falling petals, leaves or snow) reaches the kept part.
+  o = vec4(mix(max(r, 0.0), c, person), old.a);
 }`;
 
 /** Part of a brush stroke. Drawn with MAX or MIN blending, so it never adds up with itself. */
@@ -782,6 +799,8 @@ uniform vec2 u_grainSize;
 uniform float u_vignette, u_grain, u_split;
 uniform sampler2D u_area;      // shown in red over the photo while it is being chosen
 uniform vec4 u_areaChannel;
+uniform sampler2D u_keep;      // the part the seasons keep, shown in green while it is being painted
+uniform float u_keepShown;
 float hash(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
   q += dot(q, q.yzx + 33.33);
@@ -809,6 +828,8 @@ void main() {
     float g = noise(uv * u_grainSize) + noise(uv * u_grainSize * 2.1 + 17.0) - 1.0;
     c.rgb += g * u_grain * 0.16 * (1.0 - 0.6 * abs(luma(c.rgb) * 2.0 - 1.0));
   }
+  float kept = texture(u_keep, src).r * u_keepShown * 0.5;
+  c.rgb = mix(c.rgb, vec3(0.1, 0.95, 0.55), kept);
   float area = dot(texture(u_area, src), u_areaChannel) * 0.55;
   c = vec4(mix(c.rgb, vec3(1.0, 0.16, 0.3), area), max(c.a, area));
   o = clamp(c, 0.0, 1.0);

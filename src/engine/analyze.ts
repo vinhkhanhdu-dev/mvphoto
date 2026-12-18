@@ -1,5 +1,5 @@
 // Finds faces and separates skin, hair and background. Runs entirely in the browser;
-// only the model files are fetched, the photo never leaves the machine.
+// the models come with the app (or are fetched once), and the photo never leaves the machine.
 import { FaceLandmarker, FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
 import {
   blobBoxes,
@@ -27,9 +27,24 @@ export interface Analysis {
   maskD: Uint8Array;
 }
 
+// Inside the app (scripts/models.mjs puts them there); from Google only if they are missing,
+// as in a browser version served without them. The checksums are those in scripts/models.mjs.
+interface Model {
+  file: string;
+  url: string;
+  sha256: string;
+}
 const MODELS = 'https://storage.googleapis.com/mediapipe-models';
-const FACE_MODEL = `${MODELS}/face_landmarker/face_landmarker/float16/1/face_landmarker.task`;
-const SEGMENT_MODEL = `${MODELS}/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite`;
+const FACE_MODEL: Model = {
+  file: 'face_landmarker.task',
+  url: `${MODELS}/face_landmarker/face_landmarker/float16/1/face_landmarker.task`,
+  sha256: '64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff',
+};
+const SEGMENT_MODEL: Model = {
+  file: 'selfie_multiclass_256x256.tflite',
+  url: `${MODELS}/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite`,
+  sha256: 'c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0',
+};
 const MASK_SIZE = 1024;
 const NO_FACE_WIDTH = 0.2;
 
@@ -48,8 +63,31 @@ export type OnProgress = (done: number) => void;
 const FACE_BYTES = 3.8e6;
 const SEGMENT_BYTES = 16.4e6;
 
-/** Fetches a model once and keeps it, so that later visits work without a connection. */
-async function fetchModel(url: string, onBytes: (got: number) => void): Promise<Uint8Array> {
+const hex = (buffer: ArrayBuffer) => Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, '0')).join('');
+/** Whether these are the very bytes of the model; a server answering a missing file with a page is not. */
+const isModel = async (bytes: Uint8Array, model: Model) =>
+  hex(await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>)) === model.sha256;
+
+/** The model as it comes with the app, or null if it does not. */
+async function bundledModel(base: string, model: Model): Promise<Uint8Array | null> {
+  try {
+    const response = await fetch(`${base}/models/${model.file}`);
+    if (!response.ok) return null;
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return (await isModel(bytes, model)) ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The model inside the app; otherwise fetched once and kept, so that later visits work without a connection. */
+async function fetchModel(base: string, model: Model, onBytes: (got: number) => void): Promise<Uint8Array> {
+  const inside = await bundledModel(base, model);
+  if (inside) {
+    onBytes(inside.length);
+    return inside;
+  }
+  const { url } = model;
   const store = await globalThis.caches?.open('editphoto-models').catch(() => undefined);
   const kept = await store?.match(url).catch(() => undefined);
   if (kept) return new Uint8Array(await kept.arrayBuffer());
@@ -69,6 +107,7 @@ async function fetchModel(url: string, onBytes: (got: number) => void): Promise<
     bytes.set(part, at);
     at += part.length;
   }
+  if (!(await isModel(bytes, model))) throw new Error(`${url}: không đúng tệp mô hình`);
   await store?.put(url, new Response(bytes)).catch(() => {}); // no room: download again next time
   return bytes;
 }
@@ -83,8 +122,8 @@ function loadModels(base: string, onProgress: OnProgress): Promise<Models> {
     const [files, faceModel, segmentModel] = await Promise.all([
       // A module worker can only load the module build of the runtime.
       FilesetResolver.forVisionTasks(base, typeof document === 'undefined'),
-      fetchModel(FACE_MODEL, (n) => ((got.face = n), tell())),
-      fetchModel(SEGMENT_MODEL, (n) => ((got.segment = n), tell())),
+      fetchModel(base, FACE_MODEL, (n) => ((got.face = n), tell())),
+      fetchModel(base, SEGMENT_MODEL, (n) => ((got.segment = n), tell())),
     ]);
     onProgress(1);
     const withFallback = async <T>(create: (delegate: 'GPU' | 'CPU') => Promise<T>) => {

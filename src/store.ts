@@ -59,6 +59,8 @@ interface State {
   brush: { on: boolean; size: number };
   /** The area being worked on, what its brush does, and whether it is shown in red. */
   region: { id: string | null; paint: 'add' | 'erase' | null; size: number; peek: boolean };
+  /** Painting the part the seasons keep: `keep` adds to it, `free` lets the season through. */
+  keepBrush: { paint: 'keep' | 'free' | null; size: number };
   /** The person portrait settings go to, counted from the left. Null: everybody. */
   who: number | null;
 }
@@ -88,6 +90,9 @@ interface Actions {
   addStroke(id: string, stroke: Stroke): void;
   removeRegion(id: string): void;
   setRegion(patch: Partial<State['region']>): void;
+  setKeepBrush(patch: Partial<State['keepBrush']>): void;
+  addKeepStroke(stroke: Stroke): void;
+  clearKeep(): void;
   addHeal(heal: Heal): void;
   clearHeals(): void;
   setBrush(patch: Partial<State['brush']>): void;
@@ -146,6 +151,7 @@ export const useStore = create<State & Actions>((set, get) => {
     busy: null,
     brush: { on: false, size: 28 },
     region: { id: null, paint: null, size: 70, peek: false },
+    keepBrush: { paint: null, size: 60 },
     who: null,
 
     addPhotos: (added) =>
@@ -240,6 +246,14 @@ export const useStore = create<State & Actions>((set, get) => {
         return { region: { ...region, size: Math.min(REGION_BRUSH_MAX, Math.max(REGION_BRUSH_MIN, region.size)) } };
       }),
 
+    setKeepBrush: (patch) =>
+      set((s) => {
+        const keepBrush = { ...s.keepBrush, ...patch };
+        return { keepBrush: { ...keepBrush, size: Math.min(REGION_BRUSH_MAX, Math.max(REGION_BRUSH_MIN, keepBrush.size)) } };
+      }),
+    addKeepStroke: (stroke) => change((e) => ({ ...e, season: { ...e.season, keep: [...(e.season.keep ?? []), stroke] } })),
+    clearKeep: () => change((e) => ({ ...e, season: { ...e.season, keep: [] } })),
+
     addHeal: (heal) => change((e) => ({ ...e, heals: [...e.heals, heal] })),
     clearHeals: () => change((e) => ({ ...e, heals: [] })),
     setBrush: (patch) =>
@@ -322,7 +336,7 @@ export const useStore = create<State & Actions>((set, get) => {
 // An area or a person belongs to one photo, so another photo starts with neither picked.
 useStore.subscribe((s, before) => {
   if (s.currentId === before.currentId) return;
-  useStore.setState({ who: null, region: { ...s.region, id: null, paint: null } });
+  useStore.setState({ who: null, region: { ...s.region, id: null, paint: null }, keepBrush: { ...s.keepBrush, paint: null } });
 });
 
 export const currentPhoto = (s: State) => s.photos.find((p) => p.id === s.currentId);

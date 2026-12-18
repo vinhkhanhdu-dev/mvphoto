@@ -43,7 +43,8 @@ import {
   strokesToAdd,
 } from './regions';
 import { drawShapes } from './shapes';
-import { seasonIndex, type Season } from './season';
+import { peopleMask, protectionOf } from './protect';
+import { SEASON_CONFIGS, seasonIndex, seasonUniforms, type Season } from './season';
 import { SKIES, skyExtent, type Sky } from './sky';
 import { BLUR, COLOR, FINAL, HEAL, HEAL_RIM, REGION, RETOUCH, SEASON, SKY, STROKE, VERTEX, WARP } from './shaders';
 
@@ -171,6 +172,9 @@ const hexToRgb = (hex: string) =>
   [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
 /** Renders one photo at a time. Expensive stages are cached until their inputs change. */
+/** Pass as the area to `render` to show, in green, the part the seasons keep. */
+export const KEEP_MARK = '#keep';
+
 export class Renderer {
   readonly maxSize: number;
   private gl: WebGL2RenderingContext;
@@ -191,6 +195,9 @@ export class Renderer {
   private skied: { key: string; heals: Heal[] | null } = { key: '', heals: null };
   /** What the `seasoned` target was last drawn from: the season, and the version of the picture before it. */
   private seasoned = { key: '', version: -1 };
+  /** The part the seasons keep (protect.ts): the people found, then with the strokes painted on it. */
+  private keepBase: Uint8Array | null = null;
+  private kept: { key: string; texture: Texture | null } = { key: '', texture: null };
   /** What `drawShapes` made for each style of eyebrow in use. */
   private shapes = new Map<BrowStyle, Texture>();
   /** Which version of the photo the skin under the eyebrows of a style was worked out for. */
@@ -282,8 +289,26 @@ export class Renderer {
     this.skyReach = analysis?.maskD ? skyExtent(analysis.maskD, analysis.w, analysis.h) : 0;
     this.skied = { key: '', heals: null };
     this.seasoned = { key: '', version: -1 };
+    if (this.kept.texture) this.gl.deleteTexture(this.kept.texture.tex);
+    this.kept = { key: '', texture: null };
+    this.keepBase = null;
     this.skinReady = false;
     this.keys = { retouch: '', warp: '', local: '', bg: '' };
+  }
+
+  /** The kept part with these strokes painted on it, as a texture (red); null before the analysis. */
+  private keepTexture(strokes: Stroke[]): Texture | null {
+    const { analysis } = this;
+    if (!analysis) return null;
+    const key = JSON.stringify(strokes);
+    if (this.kept.texture && this.kept.key === key) return this.kept.texture;
+    this.keepBase ??= peopleMask(analysis);
+    const { keep } = protectionOf(analysis, strokes, this.keepBase);
+    const rgba = new Uint8Array(keep.length * 4);
+    for (let i = 0; i < keep.length; i++) rgba[i * 4] = keep[i];
+    if (this.kept.texture) this.gl.deleteTexture(this.kept.texture.tex);
+    this.kept = { key, texture: this.dataTexture(analysis.w, analysis.h, rgba) };
+    return this.kept.texture;
   }
 
   /** The picture a sky of kind 'image' is replaced with. */
@@ -362,6 +387,7 @@ export class Renderer {
       ? edit.regions.slice(0, MAX_REGIONS).findIndex((r) => r.id === area && this.ready(r))
       : -1;
     const grain = 900 * Math.max(edit.crop.w, edit.crop.h);
+    const keep = area === KEEP_MARK ? this.keepTexture(edit.season?.keep ?? []) : null;
     this.programs.final.draw(target, w, h, {
       u_img: this.graded!,
       u_src: src,
@@ -372,6 +398,8 @@ export class Renderer {
       u_split: split,
       u_area: this.areaMasks[slot >> 2] ?? this.blank,
       u_areaChannel: [0, 1, 2, 3].map((i) => Number(slot >= 0 && i === slot % 4)),
+      u_keep: keep ?? this.blank,
+      u_keepShown: keep ? 1 : 0,
     });
   }
 
@@ -647,8 +675,9 @@ export class Renderer {
     const out = this.target('seasoned', src.w, src.h, this.deepSource ? 'always' : true);
     if (fresh) return out;
     this.programs.season.draw(out, src.w, src.h, {
+      ...seasonUniforms(SEASON_CONFIGS[season.kind as keyof typeof SEASON_CONFIGS]),
       u_img: src,
-      u_maskB: this.maskB!,
+      u_keep: this.keepTexture(season.keep ?? []) ?? this.blank,
       u_maskD: this.maskD ?? this.blank,
       u_aspect: aspect,
       u_kind: seasonIndex(season.kind),
