@@ -10,7 +10,8 @@
     "test": "vitest run",
     "license": "node scripts/license.mjs",
     "admin": "node scripts/admin.mjs",
-    "apk": "npm run build && cap sync android && node scripts/apk.mjs"
+    "apk": "npm run build && cap sync android && node scripts/apk.mjs",
+    "apk:admin": "tsc --noEmit && vite build --config vite.admin.config.ts && node scripts/apkAdmin.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",

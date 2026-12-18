@@ -32,12 +32,24 @@ Mỗi máy (điện thoại có app, hoặc trình duyệt trên máy tính) c�
    npm run license -- XXXX-XXXX-XXXX-XXXX --until 2027-12-31
    ```
 
+   Hoặc dùng app **KVPhoto Admin** trên điện thoại (xem dưới).
+
 3. Gửi lại dòng bắt đầu bằng `KVP1.`; người dùng dán vào app và bấm "Kích hoạt". Không cần mạng.
 
 - Khóa bí mật nằm ở `license/private.jwk`, danh sách mã đã cấp ở `license/issued.json` (cả hai không đưa lên git). **Sao lưu file này**: mất nó thì không tạo được mã mới cho các bản app đang phát hành. `npm run license -- init` chỉ chạy một lần, khi chưa có khóa; tạo khóa mới sẽ làm mọi mã cũ hết dùng được.
 - Mã máy lưu trong dữ liệu của app: gỡ app, xóa dữ liệu app hoặc xóa dữ liệu trình duyệt sẽ ra mã máy mới và cần mã kích hoạt mới. Cập nhật app thì giữ nguyên.
 - Mã có hạn hết hiệu lực sau ngày cuối; app kiểm tra lại mỗi khi được mở lại. Chỉnh lùi đồng hồ máy không kéo dài được hạn.
 - Ở màn Thư viện có dòng "Đã kích hoạt … · Đổi mã" để nhập mã gia hạn.
+
+### App KVPhoto Admin
+
+App riêng để tạo mã trên điện thoại, cài song song với KVPhoto (mã gói `com.editphoto.app.admin`, màu vàng, biểu tượng có huy hiệu chìa khóa). Chỉ dùng nội bộ, không phát hành và không đính kèm vào GitHub Release.
+
+- Build: `npm run apk:admin` (cần chạy `npm run apk` ít nhất một lần trước) → `KVPhoto-Admin-<version>.apk`. Khi chạy `npm run dev`, trang này ở `/admin.html`.
+- APK không chứa khóa bí mật. Mở app lần đầu, chọn file `license/private.jwk` (chép sang điện thoại qua cáp, Zalo "Cloud của tôi"…) hoặc dán nội dung file. Khóa được kiểm tra khớp với app rồi cất trong app, không đọc ra lại được; xóa file đã chép sau khi nạp.
+- Các chức năng giống trang `npm run admin`, thêm nút "Gửi cho khách" mở bảng chia sẻ (Zalo, Messenger, SMS…). Danh sách mã đã cấp lưu trong app, riêng với `license/issued.json` trên máy tính.
+- Biểu tượng và màn khởi động vẽ bằng `python scripts/android-icons-admin.py` vào `android/app/src/admin/res`.
+- "Gỡ khóa quản trị khỏi máy này" xóa khóa và danh sách khỏi điện thoại; mã đã cấp vẫn dùng được.
 
 ## Kết nối mạng
 
@@ -98,7 +110,7 @@ Mở từ nút "Kết nối". Nối máy ảnh rời chỉ có trong app Android
 
 ## Bản Android và cập nhật qua GitHub Releases
 
-- Build APK: đặt `JAVA_HOME` (JDK 21) và `ANDROID_HOME`, rồi chạy `npm run apk`. File nằm ở `android/app/build/outputs/apk/debug/app-debug.apk`.
+- Build APK: đặt `JAVA_HOME` (JDK 21) và `ANDROID_HOME`, rồi chạy `npm run apk`. File `KVPhoto-<version>.apk` nằm ở thư mục gốc (bản debug thêm `-debug` nếu chưa có khóa ký trong `android/keys`).
 - Số phiên bản của web và APK lấy chung từ `version` trong `package.json`.
 - Để app tự báo có bản mới, điền repo vào `repository` trong `package.json` (ví dụ `"github:ten-ban/edit-photo"`). Repo phải công khai: app gọi GitHub không kèm đăng nhập.
 - Ra bản mới: tăng `version`, chạy `npm run apk`, tạo một Release trên GitHub với tag `v<version>` (ví dụ `v0.2.0`) và đính kèm file `.apk`. Nội dung Release hiện trong app như ghi chú bản mới.

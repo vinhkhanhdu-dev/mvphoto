@@ -8,3 +8,6 @@ public/mediapipe
 android/keys/
 # the private key that makes activation codes: back it up somewhere safe, never commit it
 license/
+# KVPhoto Admin: its web build and the copy of it in the Android project
+dist-admin
+android/app/src/admin/assets/

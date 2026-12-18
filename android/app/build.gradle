@@ -41,6 +41,22 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Two apps from one project. customer is KVPhoto, whose web part `npx cap sync` copies in;
+    // admin is KVPhoto Admin, which makes activation codes and installs beside it, with the web
+    // part scripts/apkAdmin.mjs puts in src/admin/assets (npm run apk:admin).
+    flavorDimensions = ['role']
+    productFlavors {
+        customer { dimension 'role' }
+        admin {
+            dimension 'role'
+            applicationIdSuffix '.admin'
+        }
+    }
+    sourceSets {
+        main.assets.srcDirs = []
+        customer.assets.srcDirs = ['src/main/assets']
+        admin.assets.srcDirs = ['src/admin/assets']
+    }
     buildTypes {
         release {
             minifyEnabled false
