@@ -1,5 +1,5 @@
 // Runs next to the page when it is opened on the computer (npm run dev, npm run preview). Makes the
-// studio version of a portrait with OpenAI through the Codex command, signed in with the user's own
+// studio version of a portrait, or a photo in another season, with OpenAI through the Codex command, signed in with the user's own
 // ChatGPT account, so the page never sees a key. Not part of the built site: elsewhere it is absent.
 import { spawn } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -56,6 +56,32 @@ ${Object.entries(FLAWS).map(([name, what]) => `- "${name}": ${what}`).join('\n')
 - No text, no border, no watermark.
 
 3. Then answer only: done`;
+
+/** What each season looks like, for turning a photo into it. */
+const SEASONS: Record<string, string> = {
+  spring: 'spring: trees in full cherry blossom, pink and white, fresh light-green leaves, a few petals drifting in the air, soft bright pastel light',
+  summer: 'summer: lush deep-green trees and grass, a clear deep-blue sky with a few white clouds, strong warm sunlight',
+  autumn: 'autumn: trees with red, orange and golden leaves, fallen leaves on the ground, a few leaves drifting in the air, low warm golden light',
+  winter: 'winter: snow lying on the ground, the trees and the roofs, bare or snow-laden branches, light snowfall, a soft pale grey sky, cool light',
+};
+
+/** The photo in another season, the same shape as it was sent. */
+const seasonPrompt = (look: string, size: string) => `Edit the attached photo. Be quick: no commands, no files, no planning, no checking of the result.
+
+1. Call your image generation tool exactly once, in edit mode on the attached photo, ${size}, photorealistic, passing on all of these requirements:
+- Turn the scene into ${look}.
+- Every person stays exactly as they are: the same face, body, pose, hair, clothes and expression, the same size and in the same place. Do not beautify or change them; only the light on them may follow the season, softly.
+- Keep the framing, the camera angle and every building, object and sign where it is. Do not zoom, crop, or add or remove people.
+- Blurred margins around the photo, if any, are padding: continue the scene into them, and keep the photo inside them exactly where it is.
+- No text, no border, no watermark.
+
+2. Then answer only: done`;
+
+/** The nearest size the image tool draws, from the width and height in the PNG's header. */
+function drawnSize(png: Buffer) {
+  const ratio = png.readUInt32BE(16) / png.readUInt32BE(20);
+  return ratio > 1.2 ? 'landscape 1536x1024' : ratio < 1 / 1.2 ? 'portrait 1024x1536' : 'square 1024x1024';
+}
 
 /** Only this very page may ask: not other machines, and not other sites open in the browser. */
 const trusted = (req: IncomingMessage) =>
@@ -188,14 +214,15 @@ async function attempt(folder: string, model: string[], input: string, signal: A
 /** The photo does not stay behind. A process that is just ending may still hold the folder. */
 const remove = (folder: string) => rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(console.warn);
 
-async function makePhoto(image: Buffer, change: string, key: string, signal: AbortSignal) {
+/** Codex's picture for the prompt, and what it said; or why there is none. */
+async function draw(image: Buffer, input: string, signal: AbortSignal): Promise<{ made: Buffer; output: string } | { error: string }> {
   const folder = await mkdtemp(join(tmpdir(), 'editphoto-'));
   try {
     await writeFile(join(folder, 'in.png'), image);
     let error = 'failed';
     for (const model of MODELS) {
-      const { image: made, output, crowded } = await attempt(folder, model, prompt(change, KEYS[key]), signal);
-      if (made) return { image: made.toString('base64'), flaws: flaws(output) };
+      const { image: made, output, crowded } = await attempt(folder, model, input, signal);
+      if (made) return { made, output };
       if (signal.aborted) break;
       error = crowded ? 'crowded' : reason(output);
       console.error('[openai]', error, output.slice(-1500));
@@ -228,17 +255,22 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (code === 0) refused = -1;
     return reply(res, code === 0 ? 200 : 502, code === 0 ? { ready: true } : { error: 'login' });
   }
-  const [task, key] = [searchParams.get('task') ?? '', searchParams.get('key') ?? ''];
+  const [task, key, kind] = [searchParams.get('task') ?? '', searchParams.get('key') ?? '', searchParams.get('kind') ?? ''];
   const wish = (searchParams.get('wish') ?? '').trim();
-  if (pathname !== '/photo' || !(task === 'wish' ? wish && wish.length <= WISH_LENGTH : Object.hasOwn(CHANGES, task)) || !Object.hasOwn(KEYS, key)) return reply(res, 400, { error: 'failed' });
+  const photo = pathname === '/photo' && (task === 'wish' ? wish && wish.length <= WISH_LENGTH : Object.hasOwn(CHANGES, task)) && Object.hasOwn(KEYS, key);
+  const season = pathname === '/season' && Object.hasOwn(SEASONS, kind);
+  if (!photo && !season) return reply(res, 400, { error: 'failed' });
   const image = await read(req);
-  if (!image || image.length < 8 || image.readUInt32BE(0) !== 0x89504e47) return reply(res, 400, { error: 'failed' });
+  if (!image || image.length < 24 || image.readUInt32BE(0) !== 0x89504e47) return reply(res, 400, { error: 'failed' });
   if (working >= AT_ONCE) await new Promise<void>((go) => waiting.push(go));
   working++;
   try {
     if (stop.signal.aborted) return;
-    const result = await makePhoto(image, task === 'wish' ? wished(wish) : CHANGES[task], key, AbortSignal.any([stop.signal, AbortSignal.timeout(PHOTO_TIME)]));
-    reply(res, 'error' in result ? 502 : 200, result);
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(PHOTO_TIME)]);
+    const input = season ? seasonPrompt(SEASONS[kind], drawnSize(image)) : prompt(task === 'wish' ? wished(wish) : CHANGES[task], KEYS[key]);
+    const result = await draw(image, input, signal);
+    if ('error' in result) reply(res, 502, result);
+    else reply(res, 200, season ? { image: result.made.toString('base64') } : { image: result.made.toString('base64'), flaws: flaws(result.output) });
   } finally {
     working--;
     waiting.shift()?.();

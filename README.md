@@ -86,6 +86,16 @@ Cross-Origin-Embedder-Policy: require-corp
 - Ảnh trời của bạn được giữ như ảnh nền: mất khi tải lại trang.
 - Muốn chỉnh màu riêng cho trời hay cảnh vật: thêm vùng "Bầu trời" hoặc "Khung cảnh" trong công cụ "Vùng".
 
+## Bốn mùa
+
+Ý tưởng từ chế độ chụp "bốn mùa" của vivo, nhưng xử lý ngay trên máy và giữ nguyên người trong ảnh.
+
+- Tab "Bốn mùa": mỗi ô xem trước là chính ảnh của bạn ở mùa đó. Xuân: cây trổ hoa anh đào, cánh hoa rơi, tông pastel. Hạ: lá xanh đậm, trời xanh, nắng vàng ở góc trên. Thu: lá vàng, cam, đỏ, lá rơi, ánh chiều ấm. Đông: cây phủ tuyết, tuyết rơi, trời xám bạc.
+- "Mức độ" chỉnh độ đổi mùa; thanh thứ hai chỉnh lượng cánh hoa, lá, tuyết rơi (mùa hạ là độ nắng); "Đổi kiểu hoa lá" đổi cách hoa lá phân bố.
+- Cây lá được nhận theo màu xanh lá và độ chi tiết của tán lá, trừ người và bầu trời. Mỗi cây mang một màu riêng (thu có cây đỏ, cây cam, cây vàng, vài cây còn xanh; xuân có cây nở hoa, cây chỉ ra lá non). Mặt nước và bóng cây phản chiếu dưới nước không bị tô thành mảng; nước nhận ánh của mùa (hồng nhạt, mát, ấm, băng giá). Ánh sáng mùa chiếu từ góc trên bên phải. Hoa, lá, tuyết rơi có hình riêng (cánh anh đào, lá có gân, bông tuyết) ở ba lớp xa gần, lớp gần to và nhòe như ngoài vùng nét. Vật khác màu xanh lá (tường, xe) cũng có thể đổi theo; khi đó giảm "Mức độ".
+- Máy ảnh: chọn Thường / Xuân / Hạ / Thu / Đông trước khi chụp; khung ngắm có màu gợi ý, ảnh chụp xong mở thẳng vào mùa đã chọn để chỉnh tiếp.
+- "Vẽ lại bằng AI" (chỉ khi mở trên máy tính đã cài Codex CLI): OpenAI vẽ lại cả khung cảnh cho giống thật hơn, khoảng một phút, ra một ảnh mới trong thư viện; ảnh gốc giữ nguyên. Ảnh được đệm cho vừa khổ AI vẽ rồi cắt lại đúng khung gốc, cảnh AI vẽ được căn khớp với ảnh gốc theo đường nét và phóng về đúng kích thước gốc. Người trong ảnh (khi app tìm thấy khuôn mặt) được lấy lại từ ảnh gốc với viền mềm, nên mặt và dáng không bị AI vẽ khác. Nếu AI vẽ lệch hẳn khung, ảnh giữ nguyên như AI vẽ và thông báo cho biết.
+
 ## Ảnh thẻ, giấy tờ
 
 Tự tìm mặt, dựng thẳng đầu, tách người, thay phông và căn tỷ lệ cho 3x4, 4x6, 2x3, 3,5x4,5 và 5x5 cm;
@@ -128,6 +138,7 @@ Mở từ nút "Kết nối". Nối máy ảnh rời chỉ có trong app Android
 | `src/engine/analyze.ts` | Tìm khuôn mặt, tách da và nền, tạo mask |
 | `src/license.ts`, `src/licenseState.ts` | Mã kích hoạt: định dạng, kiểm tra chữ ký, mã máy |
 | `src/engine/sky.ts` | Tìm bầu trời và các bầu trời có sẵn |
+| `src/engine/season.ts`, `src/seasonAi.ts`, `src/engine/align.ts` | Bốn mùa: các mùa, bản vẽ lại bằng AI qua máy tính, và căn ảnh AI khớp ảnh gốc |
 | `src/engine/regions.ts` | Chỉnh từng vùng và chỉnh riêng từng người: tra cứu, hình học, nét cọ |
 | `src/engine/math.ts` | Hàm thuần: hình học, đường cong, mask, tự động cân sáng |
 | `src/raw.ts` | Giải mã RAW |

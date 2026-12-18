@@ -1,6 +1,8 @@
 // The complete, serialisable description of what was done to a photo.
 
+import { NO_SEASON, type Season } from './season';
 import { NO_SKY, type Sky } from './sky';
+export type { Season } from './season';
 export type { Sky } from './sky';
 
 export type ParamGroup =
@@ -264,6 +266,7 @@ export interface Edit {
   regions: Region[];
   people: PersonEdit[];
   sky: Sky;
+  season: Season;
 }
 
 export const DEFAULT_CROP: Crop = {
@@ -289,6 +292,7 @@ export const DEFAULT_EDIT: Edit = {
   regions: [],
   people: [],
   sky: NO_SKY,
+  season: NO_SEASON,
 };
 
 /** Fills in what an edit saved by an older version does not have yet. */
@@ -298,12 +302,14 @@ export const upgradeEdit = (edit: Edit): Edit => ({
   params: { ...DEFAULT_PARAMS, ...edit.params },
   makeup: { ...DEFAULT_MAKEUP, ...edit.makeup },
   sky: { ...NO_SKY, ...edit.sky },
+  season: { ...NO_SEASON, ...edit.season },
 });
 
 /** True when the edit needs face landmarks or segmentation to render correctly. */
-export const needsAnalysis = ({ params, bg, regions, people, sky }: Edit) =>
+export const needsAnalysis = ({ params, bg, regions, people, sky, season }: Edit) =>
   bg.mode !== 'none' ||
   (sky ?? NO_SKY).kind !== 'none' ||
+  (season ?? NO_SEASON).kind !== 'none' ||
   people.length > 0 ||
   regions.some((r) => !['brush', 'linear', 'radial'].includes(r.kind)) ||
   keysOf(...PORTRAIT_GROUPS).some((k) => k !== 'texture' && params[k] !== 0);

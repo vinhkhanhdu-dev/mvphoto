@@ -43,8 +43,9 @@ import {
   strokesToAdd,
 } from './regions';
 import { drawShapes } from './shapes';
+import { seasonIndex, type Season } from './season';
 import { SKIES, skyExtent, type Sky } from './sky';
-import { BLUR, COLOR, FINAL, HEAL, HEAL_RIM, REGION, RETOUCH, SKY, STROKE, VERTEX, WARP } from './shaders';
+import { BLUR, COLOR, FINAL, HEAL, HEAL_RIM, REGION, RETOUCH, SEASON, SKY, STROKE, VERTEX, WARP } from './shaders';
 
 interface Texture {
   tex: WebGLTexture;
@@ -173,7 +174,7 @@ const hexToRgb = (hex: string) =>
 export class Renderer {
   readonly maxSize: number;
   private gl: WebGL2RenderingContext;
-  private programs: Record<'blur' | 'rim' | 'heal' | 'retouch' | 'region' | 'sky' | 'stroke' | 'warp' | 'color' | 'final', Program>;
+  private programs: Record<'blur' | 'rim' | 'heal' | 'retouch' | 'region' | 'sky' | 'season' | 'stroke' | 'warp' | 'color' | 'final', Program>;
   private targets = new Map<string, Target>();
   private blank: Texture;
   private curve: Texture;
@@ -188,6 +189,8 @@ export class Renderer {
   private skyImage: { texture: Texture; bitmap: ImageBitmap; version: number } | null = null;
   /** What the `skied` target was last drawn from. */
   private skied: { key: string; heals: Heal[] | null } = { key: '', heals: null };
+  /** What the `seasoned` target was last drawn from: the season, and the version of the picture before it. */
+  private seasoned = { key: '', version: -1 };
   /** What `drawShapes` made for each style of eyebrow in use. */
   private shapes = new Map<BrowStyle, Texture>();
   /** Which version of the photo the skin under the eyebrows of a style was worked out for. */
@@ -231,6 +234,7 @@ export class Renderer {
       retouch: new Program(gl, RETOUCH),
       region: new Program(gl, REGION),
       sky: new Program(gl, SKY),
+      season: new Program(gl, SEASON),
       stroke: new Program(gl, STROKE),
       warp: new Program(gl, WARP),
       color: new Program(gl, COLOR),
@@ -277,6 +281,7 @@ export class Renderer {
     this.maskD = analysis?.maskD ? this.dataTexture(analysis.w, analysis.h, analysis.maskD) : null;
     this.skyReach = analysis?.maskD ? skyExtent(analysis.maskD, analysis.w, analysis.h) : 0;
     this.skied = { key: '', heals: null };
+    this.seasoned = { key: '', version: -1 };
     this.skinReady = false;
     this.keys = { retouch: '', warp: '', local: '', bg: '' };
   }
@@ -321,7 +326,7 @@ export class Renderer {
 
     const long = Math.max(src.w, src.h);
     const aspect = [src.w / long, src.h / long];
-    const retouched = this.retouch(this.swapSky(this.heal(src, edit.heals), edit.sky, aspect), edit, aspect);
+    const retouched = this.retouch(this.season(this.swapSky(this.heal(src, edit.heals), edit.sky, aspect), edit.season, aspect), edit, aspect);
     const { image, mask, reshape } = this.warp(retouched, edit, aspect);
     this.areaMasks = this.drawAreas(edit.regions, area, aspect, reshape);
     this.graded = this.grade(image, mask, edit, aspect);
@@ -621,6 +626,35 @@ export class Renderer {
       u_horizon: hexToRgb(look.horizon),
       u_cloud: hexToRgb(look.cloud),
       u_shade: hexToRgb(look.shade),
+    });
+    return out;
+  }
+
+  /** The trees, sky and light of another season; people stay as they are. After the sky, so a new sky turns too. */
+  private season(src: Texture, season: Season | undefined, aspect: number[]): Texture {
+    const on = !!season && season.kind !== 'none' && season.amount > 0 && !!this.maskB;
+    const key = on ? JSON.stringify(season) : '';
+    const fresh = key === this.seasoned.key && this.seasoned.version === this.healed.version;
+    if (!fresh) {
+      if (key !== this.seasoned.key) {
+        // Everything after this stage starts from another picture now.
+        this.healed.version++;
+        this.skinReady = false;
+      }
+      this.seasoned = { key, version: this.healed.version };
+    }
+    if (!on || !season) return src;
+    const out = this.target('seasoned', src.w, src.h, this.deepSource ? 'always' : true);
+    if (fresh) return out;
+    this.programs.season.draw(out, src.w, src.h, {
+      u_img: src,
+      u_maskB: this.maskB!,
+      u_maskD: this.maskD ?? this.blank,
+      u_aspect: aspect,
+      u_kind: seasonIndex(season.kind),
+      u_amount: season.amount / 100,
+      u_fall: season.fall / 100,
+      u_seed: season.seed,
     });
     return out;
   }

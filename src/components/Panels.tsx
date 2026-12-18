@@ -29,6 +29,7 @@ import {
   SwatchBook,
   WandSparkles,
   CloudSun,
+  TreeDeciduous,
   type LucideIcon,
 } from 'lucide-react';
 import { memo, useContext, useState, type ReactNode } from 'react';
@@ -56,10 +57,12 @@ import { MakeupSections } from './Makeup';
 import { ParamTiles } from './ParamTiles';
 import { Presets } from './Presets';
 import { PersonPicker, RegionPanel } from './Regions';
+import { SeasonPanel } from './Seasons';
 import { AnalysisPanel, ScopeDock } from './Scopes';
 
 const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: 'presets', label: 'Preset', icon: SwatchBook },
+  { id: 'season', label: 'Bốn mùa', icon: TreeDeciduous },
   { id: 'portrait', label: 'Chân dung', icon: ScanFace },
   { id: 'heal', label: 'Xóa mụn', icon: Bandage },
   { id: 'makeup', label: 'Trang điểm', icon: Sparkles },
@@ -113,6 +116,7 @@ export const Panels = memo(function Panels() {
       <div className="panel" role="tabpanel">
         <SectionTabs.Provider value={sections}>
           {shown === 'presets' && <Presets />}
+          {shown === 'season' && <SeasonPanel />}
           {shown === 'heal' && <HealPanel />}
           {shown === 'portrait' && <PortraitPanel />}
           {shown === 'makeup' && <MakeupPanel />}

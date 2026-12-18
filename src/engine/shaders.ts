@@ -20,6 +20,39 @@ const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 float luma(vec3 c) { return dot(c, LUMA); }
 `;
 
+const NOISE = `
+// On whole numbers: with fractions, rounding gave neighbouring cells different values for the
+// corner they share, and the clouds broke along the cells.
+float hash(vec2 p) {
+  uvec2 q = uvec2(ivec2(p)) * uvec2(1597334677u, 3812015801u);
+  uint n = (q.x ^ q.y) * 1597334677u;
+  return float((n ^ (n >> 16)) & 0xffffu) / 65535.0;
+}
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p) {
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 6; i++) { v += a * noise(p); p = p * 2.03 + 17.0; a *= 0.5; }
+  return v;
+}
+`;
+
+const HSV = `
+vec3 rgb2hsv(vec3 c) {
+  vec4 p = mix(vec4(c.bg, -1.0, 2.0 / 3.0), vec4(c.gb, 0.0, -1.0 / 3.0), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-6)), d / (q.x + 1e-6), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+  vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+`;
+
 /** Tells whose a place is: that of the nearest face, where a body reaches down further than up. */
 const OWNER = `
 uniform vec3 u_faces[${MAX_FACES}]; // nose.xy and width, in units of the long side
@@ -342,29 +375,12 @@ void main() {
  * noise, or a picture. Everything is measured in shares of the frame, so an export of any size
  * gets the clouds of the preview.
  */
-export const SKY = `${HEAD}
+export const SKY = `${HEAD}${NOISE}
 uniform sampler2D u_img, u_maskD, u_skyImage;
 uniform vec2 u_aspect, u_fit;
 uniform float u_amount, u_shift, u_reach, u_clouds, u_scale;
 uniform bool u_useImage;
 uniform vec3 u_top, u_horizon, u_cloud, u_shade;
-// On whole numbers: with fractions, rounding gave neighbouring cells different values for the
-// corner they share, and the clouds broke along the cells.
-float hash(vec2 p) {
-  uvec2 q = uvec2(ivec2(p)) * uvec2(1597334677u, 3812015801u);
-  uint n = (q.x ^ q.y) * 1597334677u;
-  return float((n ^ (n >> 16)) & 0xffffu) / 65535.0;
-}
-float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-float fbm(vec2 p) {
-  float v = 0.0, a = 0.5;
-  for (int i = 0; i < 6; i++) { v += a * noise(p); p = p * 2.03 + 17.0; a *= 0.5; }
-  return v;
-}
 void main() {
   vec4 old = texture(u_img, v_uv);
   float m = smoothstep(0.2, 0.8, texture(u_maskD, v_uv).r) * u_amount;
@@ -385,6 +401,204 @@ void main() {
     sky = mix(sky, cloud, cover * (1.0 - 0.35 * y));
   }
   o = vec4(mix(old.rgb, sky, m), old.a);
+}`;
+
+/**
+ * The photo turned to another season. Leaves and grass are found by their colour, away from
+ * people and the sky, and coloured tree by tree; the light of the season falls from the sun's
+ * side and lies on the water too. Petals, leaves or snow fall in three layers: far ones small
+ * and sharp, near ones large and out of focus, as through a lens.
+ */
+export const SEASON = `${HEAD}${NOISE}${HSV}
+uniform sampler2D u_img, u_maskB, u_maskD;
+uniform vec2 u_aspect;
+uniform int u_kind; // 1 spring, 2 summer, 3 autumn, 4 winter
+uniform float u_amount, u_fall, u_seed;
+
+vec3 grade(vec3 c, float sat, vec3 mul, vec3 add, float con) {
+  c = mix(vec3(luma(c)), c, sat);
+  return max(((c - 0.5) * con + 0.5) * mul + add, 0.0);
+}
+vec2 turn(vec2 v, float a) {
+  float s = sin(a), k = cos(a);
+  return vec2(k * v.x - s * v.y, s * v.x + k * v.y);
+}
+// Which tree a place belongs to: wobbly cells about 1 / cells of the long side, a number for each.
+float tree(vec2 p, float cells) {
+  p += (vec2(noise(p * 40.0), noise(p * 40.0 + 7.0)) - 0.5) * 0.6 / cells;
+  vec2 g = p * cells, id = floor(g), f = fract(g);
+  float near = 9.0, pick = 0.0;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 k = id + vec2(i, j);
+      vec2 d = vec2(i, j) + vec2(hash(k + 11.0), hash(k + 23.0)) - f;
+      float e = dot(d, d);
+      if (e < near) { near = e; pick = hash(k + 37.0); }
+    }
+  }
+  return pick;
+}
+
+// One falling piece in some of the cells of a grid \`cells\` across the long side.
+// shape 0 snowflake, 1 petal, 2 leaf. Returns how much covers this place, a number for its
+// colour, and how lit it is there.
+vec3 piece(vec2 p, float cells, float size, float share, int shape, float blur, float salt) {
+  vec2 g = p * cells, id = floor(g), f = fract(g);
+  vec3 best = vec3(0.0);
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 k = id + vec2(i, j) + vec2(salt, salt * 3.0);
+      if (hash(k) > share) continue;
+      float r = size * (0.55 + 0.9 * hash(k + 307.0));
+      vec2 q = turn(vec2(i, j) + vec2(hash(k + 101.0), hash(k + 211.0)) - f, hash(k + 401.0) * 6.2832) / r;
+      float soft = 0.08 + blur, a, light = 1.0;
+      if (shape == 0) {
+        a = 1.0 - smoothstep(1.0 - soft * 1.6, 1.0, length(q));
+      } else if (shape == 1) {
+        // A cherry petal: a rounded oval with a notch at its tip, pale at the base.
+        q.y *= 1.5;
+        a = (1.0 - smoothstep(1.0 - soft, 1.0, length(q))) * smoothstep(0.3 - soft * 0.5, 0.45, length(q - vec2(0.0, 1.05)));
+        light = 0.82 + 0.3 * smoothstep(1.0, -1.0, q.y);
+      } else {
+        // A leaf: pointed at both ends, with a darker middle vein.
+        float w = (1.0 - q.y * q.y) * 0.46;
+        a = (1.0 - smoothstep(w * (1.0 - soft * 2.0) - 0.01, w + 0.01, abs(q.x))) * (1.0 - smoothstep(1.0 - soft, 1.0, abs(q.y)));
+        light = (0.78 + 0.32 * smoothstep(-0.4, 0.4, q.x)) * mix(0.72, 1.0, smoothstep(0.03, 0.09, abs(q.x)));
+      }
+      if (a > best.x) best = vec3(a, hash(k + 503.0), light);
+    }
+  }
+  return best;
+}
+
+vec3 falling(vec3 r, vec2 p, float fall, float salt) {
+  // Far, middle and near layers: more and smaller far off, few and soft close by.
+  float cells[3] = float[3](34.0, 15.0, 6.0);
+  float sizes[3] = float[3](0.13, 0.17, 0.26);
+  float shares[3] = float[3](0.42, 0.26, 0.09);
+  float blurs[3] = float[3](0.05, 0.14, 0.55);
+  float alphas[3] = float[3](0.75, 0.92, 0.7);
+  int shape = u_kind == 4 ? 0 : u_kind == 1 ? 1 : 2;
+  for (int l = 0; l < 3; l++) {
+    vec3 h = piece(p, cells[l], sizes[l], shares[l] * fall, shape, blurs[l], salt + float(l) * 50.0);
+    if (h.x <= 0.0) continue;
+    vec3 c;
+    if (shape == 0) c = vec3(0.97, 0.98, 1.0);
+    else if (shape == 1) c = mix(vec3(1.0, 0.72, 0.82), vec3(1.0, 0.93, 0.95), h.y) * h.z;
+    else c = (h.y < 0.3 ? vec3(0.72, 0.16, 0.07) : h.y < 0.6 ? vec3(0.86, 0.36, 0.08) : h.y < 0.85 ? vec3(0.92, 0.62, 0.14) : vec3(0.55, 0.3, 0.12)) * h.z;
+    // Far pieces take a little of the air's colour.
+    if (l == 0) c = mix(c, r, 0.18);
+    r = mix(r, c, h.x * alphas[l]);
+  }
+  return r;
+}
+
+// How much this place lies under open water: water a little above it means it is a reflection
+// of the shore in the water, not the shore itself.
+float wet(vec2 uv) {
+  vec3 hsv = rgb2hsv(clamp(texture(u_img, uv).rgb, 0.0, 1.0));
+  float hue = hsv.x * 360.0;
+  return smoothstep(150.0, 168.0, hue) * (1.0 - smoothstep(210.0, 230.0, hue)) * smoothstep(0.12, 0.25, hsv.y)
+    * (1.0 - smoothstep(0.2, 0.6, texture(u_maskD, uv).r)) * step(0.0, uv.y);
+}
+float reflection(vec2 uv) {
+  float most = 0.0;
+  for (int i = 1; i <= 6; i++) most = max(most, wet(uv - vec2(0.0, 0.04 * float(i))));
+  return smoothstep(0.4, 0.6, uv.y) * most;
+}
+
+void main() {
+  vec4 old = texture(u_img, v_uv);
+  vec3 c = old.rgb;
+  float person = smoothstep(0.25, 0.75, texture(u_maskB, v_uv).b);
+  float sky = smoothstep(0.2, 0.8, texture(u_maskD, v_uv).r) * (1.0 - person);
+  float scene = (1.0 - person) * (1.0 - sky);
+  vec3 hsv = rgb2hsv(clamp(c, 0.0, 1.0));
+  float hue = hsv.x * 360.0, y = luma(c);
+  float shade = clamp(hsv.z * 1.25, 0.0, 1.0); // how much light the leaf gets
+  vec2 p = v_uv * u_aspect;                     // units of the long side
+  vec2 s = p + vec2(u_seed * 0.173, u_seed * 0.311);
+  // Leaves and grass: yellow-green to green, with some colour, not too dark. Water, which is
+  // blue-green, stays out.
+  // Foliage is busy with small detail; a reflection of it in still water is smooth, and stays out.
+  vec2 px = 2.5 / vec2(textureSize(u_img, 0));
+  float near[8], mean = 0.0, detail = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.785398;
+    near[i] = luma(texture(u_img, v_uv + px * vec2(cos(a), sin(a)) * (i % 2 == 0 ? 1.0 : 2.2)).rgb);
+    mean += near[i] / 8.0;
+  }
+  for (int i = 0; i < 8; i++) detail += abs(near[i] - mean) / 8.0;
+  detail += abs(y - mean) * 0.5;
+  float leaf = smoothstep(42.0, 68.0, hue) * (1.0 - smoothstep(140.0, 158.0, hue))
+    * smoothstep(0.1, 0.28, hsv.y) * smoothstep(0.025, 0.1, hsv.z) * scene
+    * smoothstep(0.008, 0.03, detail)
+    * (1.0 - reflection(v_uv));
+  // Still water: blue-green to blue, low in the frame.
+  float water = scene * (1.0 - leaf) * smoothstep(150.0, 168.0, hue) * (1.0 - smoothstep(210.0, 230.0, hue))
+    * smoothstep(0.12, 0.25, hsv.y) * smoothstep(0.4, 0.6, v_uv.y);
+  float around = 1.0 - 0.6 * person; // people get only a little of the season's light
+  // The season's light comes from the upper right, where the sun is put in summer.
+  vec2 sun = p - vec2(u_aspect.x * 0.85, 0.0);
+  float lit = exp(-dot(sun, sun) / 0.7);
+  float one = tree(s, 26.0), two = tree(s + 3.1, 26.0); // a tree's own numbers
+  vec3 r = c;
+  if (u_kind == 1) {
+    // Spring: about half the trees in blossom, in clusters of flowers; the rest fresh green.
+    float blooming = step(0.45, one);
+    float flowers = smoothstep(0.3, 0.55, fbm(s * 90.0) * 0.7 + shade * 0.45);
+    vec3 pink = mix(mix(vec3(0.9, 0.58, 0.68), vec3(0.98, 0.78, 0.84), two), vec3(1.0, 0.94, 0.95), smoothstep(0.35, 0.95, shade));
+    vec3 fresh = hsv2rgb(vec3(mix(hsv.x, 95.0 / 360.0, 0.5), hsv.y * 0.9, min(1.0, hsv.z * 1.12)));
+    r = mix(r, fresh, leaf);
+    r = mix(r, pink * (0.62 + 0.45 * shade), leaf * blooming * flowers * 0.95);
+    r = mix(r, grade(r, 0.9, vec3(1.02, 1.0, 1.01), vec3(0.04, 0.03, 0.04), 0.92), around);
+    r = mix(r, 1.0 - (1.0 - min(r, 1.0)) * (1.0 - vec3(1.0, 0.9, 0.94) * 0.16 * lit), around);
+    r = mix(r, mix(r, vec3(0.8, 0.87, 0.97), 0.3), sky);
+    r = mix(r, mix(r, pink, 0.08), water);
+  } else if (u_kind == 2) {
+    // Summer: deep green, a clear blue sky, strong warm light and the sun in a top corner.
+    r = mix(r, hsv2rgb(vec3(mix(hsv.x, 112.0 / 360.0, 0.4), min(1.0, hsv.y * 1.35), hsv.z * 0.98)), leaf);
+    // Only where the sky is surely sky: snow and pale peaks at its edge stay their own colour.
+    r = mix(r, mix(r, vec3(0.2, 0.46, 0.9) * (0.55 + 0.7 * y), 0.24), sky * smoothstep(0.55, 0.95, texture(u_maskD, v_uv).r));
+    r = mix(r, grade(r, 1.12, vec3(1.04, 1.01, 0.94), vec3(0.0), 1.08), around);
+    r = mix(r, r * vec3(1.08, 1.03, 0.9), lit * 0.5 * around);
+    r = mix(r, r * vec3(0.92, 1.0, 1.08), water * 0.4);
+    float glow = exp(-dot(sun, sun) / 0.25) * u_fall, core = exp(-dot(sun, sun) / 0.012) * u_fall;
+    r = mix(r, vec3(1.0, 0.84, 0.52), glow * 0.6);
+    r = mix(r, vec3(1.0, 0.98, 0.9), core * 0.8);
+  } else if (u_kind == 3) {
+    // Autumn: each tree its own red, orange or gold, a few still green; low golden light.
+    float t = mix(one, fbm(s * 5.0), 0.3);
+    vec3 tone = t < 0.3 ? mix(vec3(0.6, 0.1, 0.05), vec3(0.78, 0.2, 0.07), t / 0.3)
+      : t < 0.6 ? mix(vec3(0.82, 0.3, 0.08), vec3(0.9, 0.48, 0.1), (t - 0.3) / 0.3)
+      : mix(vec3(0.9, 0.6, 0.14), vec3(0.94, 0.74, 0.24), (t - 0.6) / 0.4);
+    float turned = 1.0 - 0.8 * step(0.9, two);
+    // Inside a tree, some leaves catch more light than others.
+    float speckle = 0.85 + 0.3 * fbm(s * 120.0);
+    r = mix(r, tone * (0.22 + 1.3 * shade) * speckle, leaf * turned);
+    r = mix(r, grade(r, 1.05, vec3(1.06, 1.0, 0.86), vec3(0.015, 0.005, 0.0), 1.04), 1.0 - 0.65 * person);
+    r = mix(r, r * vec3(1.18, 0.98, 0.72), lit * 0.55 * around);
+    r = mix(r, mix(r, vec3(0.98, 0.84, 0.66) * (0.7 + 0.4 * y), 0.25), sky);
+    // The water mirrors the warm trees and the low sun.
+    r = mix(r, r * vec3(1.25, 0.95, 0.62), water * (0.35 + 0.3 * lit));
+  } else if (u_kind == 4) {
+    // Winter: trees lose their colour under clumps of snow, snow lies on the ground, a pale sky.
+    vec3 snow = vec3(0.93, 0.96, 1.0) * (0.78 + 0.22 * shade);
+    float frost = smoothstep(0.42, 0.6, fbm(s * 60.0) * 0.75 + shade * 0.4 + one * 0.12);
+    r = mix(r, vec3(y) * vec3(0.85, 0.9, 1.0) * 0.8, leaf * 0.85);
+    r = mix(r, snow, leaf * frost);
+    float ground = scene * (1.0 - leaf) * (1.0 - water) * (1.0 - reflection(v_uv)) * (1.0 - smoothstep(0.25, 0.4, hsv.y)) * smoothstep(0.55, 0.85, v_uv.y) * smoothstep(0.5, 0.62, fbm(s * 30.0 + 5.0) + 0.3 * y);
+    r = mix(r, snow, ground * 0.8);
+    r = mix(r, grade(r, 0.55, vec3(0.95, 1.0, 1.07), vec3(0.03, 0.04, 0.06), 0.9), 1.0 - 0.55 * person);
+    r = mix(r, vec3(0.8, 0.84, 0.89) * (0.85 + 0.25 * y), 0.7 * sky);
+    r = mix(r, grade(r, 0.4, vec3(0.9, 0.97, 1.06), vec3(0.02, 0.03, 0.05), 0.85), water * 0.6);
+    // Cold air: the distance, up the frame, fades into a pale haze.
+    r = mix(r, vec3(0.88, 0.92, 0.97), scene * (0.06 + 0.14 * (1.0 - v_uv.y)));
+  }
+  r = mix(c, r, u_amount);
+  float fall = u_fall * u_amount;
+  if (fall > 0.0 && u_kind != 2) r = falling(r, p, fall, floor(u_seed) * 7.0);
+  o = vec4(max(r, 0.0), old.a);
 }`;
 
 /** Part of a brush stroke. Drawn with MAX or MIN blending, so it never adds up with itself. */
@@ -425,7 +639,7 @@ void main() {
   o = texture(u_img, q / u_aspect);
 }`;
 
-export const COLOR = `${HEAD}
+export const COLOR = `${HEAD}${HSV}
 uniform sampler2D u_img, u_local, u_bgBlur, u_maskB, u_bgImage, u_curve;
 uniform vec2 u_sharpStep;
 uniform float u_exposure, u_contrast, u_highlights, u_shadows, u_whites, u_blacks;
@@ -444,17 +658,6 @@ uniform vec3 u_localA[${MAX_REGIONS}], u_localB[${MAX_REGIONS}], u_localC[${MAX_
 // What the areas here add, in the order of LOCAL_KEYS in edit.ts.
 vec3 g_a = vec3(0.0), g_b = vec3(0.0), g_c = vec3(0.0);
 const float HUES[9] = float[9](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 280.0, 320.0, 360.0);
-
-vec3 rgb2hsv(vec3 c) {
-  vec4 p = mix(vec4(c.bg, -1.0, 2.0 / 3.0), vec4(c.gb, 0.0, -1.0 / 3.0), step(c.b, c.g));
-  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
-  float d = q.x - min(q.w, q.y);
-  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-6)), d / (q.x + 1e-6), q.x);
-}
-vec3 hsv2rgb(vec3 c) {
-  vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
-  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
-}
 
 // Moves the photo's own average and spread of colour onto the reference's.
 vec3 cloneLook(vec3 c) {

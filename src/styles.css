@@ -736,6 +736,17 @@ li[data-selected] .thumb-check, li[data-selected] .thumb-check:hover { backgroun
 @keyframes flash { from { opacity: 0.8; } }
 .camera-note { position: absolute; display: grid; justify-items: center; gap: 14px; max-width: 340px; padding: 20px; color: var(--muted); font-size: 14px; text-align: center; }
 .camera-note button { min-height: 42px; padding: 0 20px; border-radius: 21px; color: var(--text); }
+/* Seasons chosen before shooting: a row of chips over the shutter, and a label on the picture. */
+.camera[open]:has(.camera-seasons) { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.camera:has(.camera-seasons) .camera-view :is(video, img) { max-height: calc(100dvh - 52px - 118px - 48px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+.camera-seasons { display: flex; justify-content: safe center; gap: 5px; padding: 8px 8px 0; overflow-x: auto; scrollbar-width: none; }
+.camera-seasons button { flex: none; gap: 4px; min-height: 36px; padding: 0 11px; border-radius: 18px; background: rgb(255 255 255 / 0.08); box-shadow: none; color: #d8e0dc; font-size: 13px; }
+.camera-seasons button[aria-checked='true'] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.camera-seasons button[data-season='spring'][aria-checked='true'] { background: #f4a8c4; color: #3b0a1c; }
+.camera-seasons button[data-season='summer'][aria-checked='true'] { background: #ffd25a; color: #2b1c00; }
+.camera-seasons button[data-season='autumn'][aria-checked='true'] { background: #e98a2c; color: #2b0e00; }
+.camera-seasons button[data-season='winter'][aria-checked='true'] { background: #dce8f5; color: #0e2236; }
+.camera-season { position: absolute; top: 12px; left: 12px; display: flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 14px; background: rgb(0 0 0 / 0.5); backdrop-filter: blur(6px); color: #fff; font-size: 12.5px; font-weight: 600; pointer-events: none; animation: pop 0.25s var(--ease); }
 .camera-foot { position: relative; display: flex; align-items: center; justify-content: center; gap: 12px; height: 118px; padding: 0 16px; }
 .camera-foot > button:not(.shutter, .icon) { min-height: 48px; padding: 0 22px; border-radius: 24px; font-size: 14px; }
 .shutter { width: 74px; height: 74px; padding: 4px; border: 4px solid #fff; border-radius: 50%; background: #fff content-box; box-shadow: none; }
@@ -1305,6 +1316,18 @@ button:active:not(:disabled), .button:active { transform: scale(0.96); }
 .license-over .license { min-height: 100%; background: none; }
 .license-line { gap: 6px; }
 .license-line svg { color: var(--accent); }
+
+/* Bốn mùa: the photo itself in each season, once the AI has looked at it. */
+.seasons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.seasons button { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-height: 0; padding: 4px 4px 6px; border-radius: 10px; background: none; box-shadow: none; font-size: 12px; text-align: center; }
+.seasons i { position: relative; display: grid; width: 100%; aspect-ratio: 1; place-items: end start; padding: 5px; border-radius: 9px; background-size: cover !important; background-position: center !important; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1); color: #fff; transition: outline-color 0.15s; }
+.seasons i svg { filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.7)); }
+.seasons i[data-ready] { animation: fade 0.3s ease-out; }
+.seasons [aria-checked='true'] { color: var(--accent); font-weight: 600; }
+.seasons [aria-checked='true'] i { outline: 2px solid var(--accent); outline-offset: 1px; }
+.season-ai-busy { display: flex; align-items: center; gap: 10px; padding: 9px 6px 9px 12px; border-radius: var(--radius); background: rgb(var(--accent-rgb) / 0.1); color: var(--accent); font-size: 13px; }
+.season-ai-busy span { flex: 1; }
+.season-ai-busy span, .season-ai-busy { font-variant-numeric: tabular-nums; }
 
 /* KVPhoto Admin (admin.html, its own app): amber instead of green, so the two apps are never mixed up. */
 html.admin-app { --accent: #ffc14d; --accent-rgb: 255 193 77; --on-accent: #1d1300; --fill: #ffc14d; }

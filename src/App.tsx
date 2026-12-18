@@ -123,9 +123,10 @@ export function App() {
     const before = new Set(useStore.getState().photos.map((p) => p.id));
     await importFiles(files);
     const added = useStore.getState().photos.find((p) => !before.has(p.id));
-    if (!added) return;
+    if (!added) return false;
     if (show) useStore.getState().open(added.id);
     setHome(false);
+    return true;
   };
 
   return (
@@ -223,9 +224,15 @@ export function App() {
         <Camera
           onTether={tether}
           onClose={() => setShooting(false)}
-          onShot={(file) => {
+          seasons
+          onShot={(file, season) => {
             setShooting(false);
-            void add([file], true);
+            void add([file], true).then((opened) => {
+              if (!opened || !season) return;
+              // Opens in the season chosen before shooting, ready to fine-tune.
+              useStore.getState().setSeason({ kind: season });
+              useStore.getState().set({ tab: 'season' });
+            });
           }}
         />
       )}

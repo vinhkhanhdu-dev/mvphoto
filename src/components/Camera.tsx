@@ -1,15 +1,19 @@
 import { Cable, Check, Grid3x3, RotateCcw, Smartphone, SwitchCamera, Timer, VideoOff, X, Zap, ZapOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { cameraProblem, hasTorch, listCameras, openCamera, setTorch, stopCamera, takePicture, type Facing } from '../camera';
+import { SEASON_HINT, SEASON_KINDS, SEASONS, type SeasonKind } from '../engine/season';
 import { isNative } from '../media';
+import { SEASON_ICONS } from './Seasons';
 
 const DELAYS = [0, 3, 10];
 const FACING_KEY = 'editphoto.camera';
+const SEASON_KEY = 'editphoto.camera.season';
 
 /** The camera, filling the screen: frame, shoot, look at the picture, then edit it. */
 const TETHER = isNative ? 'Kết nối máy ảnh' : 'Chụp bằng điện thoại';
 
-export function Camera({ onShot, onClose, onTether }: { onShot: (file: File) => void; onClose: () => void; onTether?: () => void }) {
+/** With `seasons`, a season can be chosen before shooting, as on some phones: the photo opens in it. */
+export function Camera({ onShot, onClose, onTether, seasons = false }: { onShot: (file: File, season: SeasonKind | null) => void; onClose: () => void; onTether?: () => void; seasons?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const alive = useRef(true);
@@ -27,6 +31,15 @@ export function Camera({ onShot, onClose, onTether }: { onShot: (file: File) => 
   const [count, setCount] = useState(0);
   const [taking, setTaking] = useState(false);
   const [shot, setShot] = useState<{ file: File; url: string } | null>(null);
+  const [season, setSeason] = useState<SeasonKind | null>(() => {
+    const kept = localStorage.getItem(SEASON_KEY) as SeasonKind | null;
+    return seasons && kept && SEASON_KINDS.includes(kept) ? kept : null;
+  });
+  const pickSeason = (kind: SeasonKind | null) => {
+    setSeason(kind);
+    localStorage.setItem(SEASON_KEY, kind ?? '');
+  };
+  const hint = season ? SEASON_HINT[season] : undefined;
 
   const track = stream?.getVideoTracks()[0];
   // A webcam does not say which way it faces; it faces the person using it.
@@ -174,11 +187,21 @@ export function Camera({ onShot, onClose, onTether }: { onShot: (file: File) => 
             muted
             playsInline
             data-mirrored={mirrored || undefined}
+            style={hint ? { filter: hint } : undefined}
             onLoadedData={() => setReady(true)}
           />
           {grid && <i className="camera-grid" aria-hidden />}
         </div>
-        {shot && <img src={shot.url} alt="Ảnh vừa chụp" />}
+        {shot && <img src={shot.url} alt="Ảnh vừa chụp" style={hint ? { filter: hint } : undefined} />}
+        {season && (
+          <span className="camera-season" aria-hidden>
+            {(() => {
+              const Icon = SEASON_ICONS[season];
+              return <Icon size={14} />;
+            })()}{' '}
+            Mùa {SEASONS[season].label.toLowerCase()}
+          </span>
+        )}
         {count > 0 && (
           <b key={count} className="camera-count" role="status">
             {count}
@@ -200,13 +223,28 @@ export function Camera({ onShot, onClose, onTether }: { onShot: (file: File) => 
         )}
       </div>
 
+      {seasons && !shot && (
+        <div className="camera-seasons" role="radiogroup" aria-label="Chụp theo mùa">
+          <button role="radio" aria-checked={!season} onClick={() => pickSeason(null)}>
+            Thường
+          </button>
+          {SEASON_KINDS.map((kind) => {
+            const Icon = SEASON_ICONS[kind];
+            return (
+              <button key={kind} role="radio" aria-checked={season === kind} data-season={kind} onClick={() => pickSeason(season === kind ? null : kind)}>
+                <Icon size={14} aria-hidden /> {SEASONS[kind].label}
+              </button>
+            );
+          })}
+        </div>
+      )}
       <footer className="camera-foot">
         {shot ? (
           <>
             <button onClick={() => setShot(null)}>
               <RotateCcw size={17} aria-hidden /> Chụp lại
             </button>
-            <button className="primary" autoFocus onClick={() => onShot(shot.file)}>
+            <button className="primary" autoFocus onClick={() => onShot(shot.file, season)}>
               <Check size={18} aria-hidden /> Chỉnh ảnh này
             </button>
           </>

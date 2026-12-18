@@ -5,6 +5,7 @@ import {
   PARAMS,
   PORTRAIT_GROUPS,
   type Background,
+  type Season,
   type Sky,
   type Crop,
   type Edit,
@@ -31,7 +32,7 @@ export interface Photo {
   future: Edit[];
 }
 
-export type Tab = 'presets' | 'heal' | 'region' | 'portrait' | 'makeup' | 'color' | 'background' | 'crop' | 'analysis';
+export type Tab = 'presets' | 'season' | 'heal' | 'region' | 'portrait' | 'makeup' | 'color' | 'background' | 'crop' | 'analysis';
 export type AnalysisStatus = { state: 'running' | 'done' | 'error'; faces: number; message?: string;
   /** Share of the AI models downloaded so far, while that is what it waits for. */
   progress?: number;
@@ -75,6 +76,7 @@ interface Actions {
   setParam(key: ParamKey, value: number): void;
   setBackground(patch: Partial<Background>): void;
   setSky(patch: Partial<Sky>): void;
+  setSeason(patch: Partial<Season>): void;
   setCrop(patch: Partial<Crop>): void;
   /** Picks a colour; `show` also turns that item on if it is still at zero. */
   setMakeup(patch: Partial<Makeup>, show?: ParamKey): void;
@@ -199,6 +201,7 @@ export const useStore = create<State & Actions>((set, get) => {
     setBackground: (patch) =>
       change((e) => ({ ...e, bg: { ...e.bg, ...patch } }), `bg-${Object.keys(patch)}`),
     setSky: (patch) => change((e) => ({ ...e, sky: { ...e.sky, ...patch } }), `sky-${Object.keys(patch)}`),
+    setSeason: (patch) => change((e) => ({ ...e, season: { ...e.season, ...patch } }), `season-${Object.keys(patch)}`),
     setCrop: (patch) =>
       change((e) => ({ ...e, crop: { ...e.crop, ...patch } }), `crop-${Object.keys(patch)}`),
     setMakeup: (patch, show) => {
