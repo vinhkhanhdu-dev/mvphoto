@@ -348,10 +348,12 @@ uniform vec2 u_aspect, u_fit;
 uniform float u_amount, u_shift, u_reach, u_clouds, u_scale;
 uniform bool u_useImage;
 uniform vec3 u_top, u_horizon, u_cloud, u_shade;
+// On whole numbers: with fractions, rounding gave neighbouring cells different values for the
+// corner they share, and the clouds broke along the cells.
 float hash(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
+  uvec2 q = uvec2(ivec2(p)) * uvec2(1597334677u, 3812015801u);
+  uint n = (q.x ^ q.y) * 1597334677u;
+  return float((n ^ (n >> 16)) & 0xffffu) / 65535.0;
 }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p);

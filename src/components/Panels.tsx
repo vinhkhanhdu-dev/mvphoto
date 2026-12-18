@@ -31,7 +31,7 @@ import {
   CloudSun,
   type LucideIcon,
 } from 'lucide-react';
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useContext, useState, type ReactNode } from 'react';
 import {
   DEFAULT_CROP,
   DEFAULT_EDIT,
@@ -50,7 +50,7 @@ import { addBackgroundImage, autoToneFor, cloneLook, getAnalysis } from '../medi
 import { releasePerson, settingsOf } from '../engine/regions';
 import { BRUSH_MAX, BRUSH_MIN, currentPhoto, pickedPerson, useEdit, useStore, type Tab } from '../store';
 import { useMobile } from '../useMobile';
-import { Choice, CurveEditor, ParamSlider, Section, SectionTabs, Slider, type SectionIcon } from './controls';
+import { Choice, CurveEditor, ParamSlider, Section, SectionTabs, SettingsScope, Slider, type SectionIcon } from './controls';
 import { Shutter } from './Loading';
 import { MakeupSections } from './Makeup';
 import { ParamTiles } from './ParamTiles';
@@ -260,6 +260,46 @@ function MakeupPanel() {
   );
 }
 
+/** Picks one of eight colours and moves only that one; the tracks show what each slider does to it. */
+function HslMixer({ hsl, setHsl }: { hsl: HslColor; setHsl: (c: HslColor) => void }) {
+  const scope = useContext(SettingsScope);
+  const changed = useStore((s) =>
+    HSL_COLORS.filter(({ id }) => (['Hue', 'Sat', 'Lum'] as const).some((k) => scope.get(s, `${id}${k}`) !== 0))
+      .map(({ id }) => id)
+      .join(' '),
+  );
+  const { hue, label } = HSL_COLORS.find((c) => c.id === hsl)!;
+  const tracks = {
+    Hue: `linear-gradient(to right, hsl(${hue - 40} 72% 55%), hsl(${hue} 72% 55%), hsl(${hue + 40} 72% 55%))`,
+    Sat: `linear-gradient(to right, hsl(${hue} 0% 55%), hsl(${hue} 90% 52%))`,
+    Lum: `linear-gradient(to right, hsl(${hue} 60% 14%), hsl(${hue} 68% 52%), hsl(${hue} 80% 88%))`,
+  };
+  return (
+    <div className="hsl" style={{ '--hue': hue } as React.CSSProperties}>
+      <div className="hsl-dots" role="radiogroup" aria-label="Chọn màu cần chỉnh">
+        {HSL_COLORS.map((c) => (
+          <button
+            key={c.id}
+            role="radio"
+            aria-checked={hsl === c.id}
+            aria-label={c.label}
+            title={c.label}
+            data-changed={changed.split(' ').includes(c.id) || undefined}
+            style={{ '--c': `hsl(${c.hue} 72% 55%)` } as React.CSSProperties}
+            onClick={() => setHsl(c.id)}
+          />
+        ))}
+      </div>
+      <p className="hsl-name">
+        <i aria-hidden /> Đang chỉnh màu <b>{label}</b>
+      </p>
+      {(['Hue', 'Sat', 'Lum'] as const).map((k) => (
+        <ParamSlider key={k} name={`${hsl}${k}`} track={tracks[k]} />
+      ))}
+    </div>
+  );
+}
+
 function ColorPanel() {
   const photo = useStore(currentPhoto);
   const change = useStore((s) => s.change);
@@ -286,22 +326,7 @@ function ColorPanel() {
         />
       </Section>
       <Section title="Từng màu (HSL)" icon={Rainbow} open={false} action={<ResetButton groups={['hsl']} label="HSL" />}>
-        <div className="swatches" role="radiogroup" aria-label="Chọn màu cần chỉnh">
-          {HSL_COLORS.map((c) => (
-            <button
-              key={c.id}
-              role="radio"
-              aria-checked={hsl === c.id}
-              aria-label={c.label}
-              title={c.label}
-              style={{ background: `hsl(${c.hue} 68% 52%)` }}
-              onClick={() => setHsl(c.id)}
-            />
-          ))}
-        </div>
-        {(['Hue', 'Sat', 'Lum'] as const).map((k) => (
-          <ParamSlider key={k} name={`${hsl}${k}`} />
-        ))}
+        <HslMixer hsl={hsl} setHsl={setHsl} />
       </Section>
       <Group title="Hiệu ứng và tông màu" icon={Film} group="effects" open={false} />
     </>
@@ -406,6 +431,8 @@ function SkySection() {
     }
   };
   const on = sky.kind !== 'none';
+  const status = useStore((s) => (s.currentId ? s.analysis[s.currentId] : undefined));
+  const noSky = status?.state === 'done' && status.sky === false;
   return (
     <Section
       title="Bầu trời"
@@ -419,6 +446,11 @@ function SkySection() {
         )
       }
     >
+      {noSky ? (
+        <p className="note">Không thấy bầu trời trong ảnh này nên chưa ghép được trời mới. Ảnh cần có khoảng trời ở phía trên.</p>
+      ) : (
+        on && status?.state === 'running' && <p className="note" role="status">Đang tìm bầu trời trong ảnh…</p>
+      )}
       <div className="skies" role="radiogroup" aria-label="Chọn bầu trời">
         {(Object.keys(SKIES) as SkyPreset[]).map((id) => {
           const { label, top, horizon, cloud } = SKIES[id];

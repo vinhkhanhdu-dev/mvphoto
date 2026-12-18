@@ -37,6 +37,8 @@ export type AnalysisStatus = { state: 'running' | 'done' | 'error'; faces: numbe
   progress?: number;
   /** From left to right, each with a small picture; only in a photo of several people. */
   people?: (Person & { face: string })[];
+  /** Whether the photo has a sky that can be swapped. */
+  sky?: boolean;
 };
 
 interface State {

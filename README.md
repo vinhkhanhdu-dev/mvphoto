@@ -38,6 +38,14 @@ Cross-Origin-Embedder-Policy: require-corp
 - Ảnh từ hai người trở lên: trong "Chân dung" và "Trang điểm", chọn một người (bấm số trên ảnh hoặc hình mặt trong bảng) để chỉnh riêng. Thứ chưa chỉnh riêng vẫn theo mức "Tất cả".
 - Khi áp dụng hàng loạt, chỉ vùng do AI chọn được chép sang ảnh khác; nét cọ, vị trí đặt tay và mức riêng từng người thì không.
 
+## Thay bầu trời
+
+- Tab "Nền", mục "Bầu trời": chọn trời xanh, mây bồng, hoàng hôn, chạng vạng, u ám, hoặc một ảnh của bạn. "Độ hòa trộn" giữ lại một phần trời cũ, "Dời mây ngang" đẩy mây sang hai bên.
+- Bầu trời được tìm tự động: đường chân trời liền từ trái sang phải, chạy theo các mép mạnh, nên không tràn xuống mặt nước hay sườn núi. Nhận được trời xanh, trắng, xám và trời hoàng hôn màu cam, hồng. Người đứng trước trời được giữ nguyên.
+- Ảnh không có trời (chụp trong nhà, phông màu) thì bảng báo không ghép được. Tường xám nhạt trơn có thể bị coi là trời u ám.
+- Ảnh trời của bạn được giữ như ảnh nền: mất khi tải lại trang.
+- Muốn chỉnh màu riêng cho trời hay cảnh vật: thêm vùng "Bầu trời" hoặc "Khung cảnh" trong công cụ "Vùng".
+
 ## Ảnh thẻ, giấy tờ
 
 Tự tìm mặt, dựng thẳng đầu, tách người, thay phông và căn tỷ lệ cho 3x4, 4x6, 2x3, 3,5x4,5 và 5x5 cm;
@@ -78,6 +86,7 @@ Mở từ nút "Kết nối". Nối máy ảnh rời chỉ có trong app Android
 | `src/engine/shaders.ts` | Công thức xử lý ảnh trên GPU |
 | `src/engine/renderer.ts` | Thứ tự các bước: da, dáng mặt, màu, nền, cắt; có cache |
 | `src/engine/analyze.ts` | Tìm khuôn mặt, tách da và nền, tạo mask |
+| `src/engine/sky.ts` | Tìm bầu trời và các bầu trời có sẵn |
 | `src/engine/regions.ts` | Chỉnh từng vùng và chỉnh riêng từng người: tra cứu, hình học, nét cọ |
 | `src/engine/math.ts` | Hàm thuần: hình học, đường cong, mask, tự động cân sáng |
 | `src/raw.ts` | Giải mã RAW |

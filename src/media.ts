@@ -9,6 +9,7 @@ import { DEFAULT_EDIT, needsAnalysis, type Edit, type Heal, type Look, type Poin
 import { autoTone, colorStats, findHealSource, matchColors, strokeDabs } from './engine/math';
 import { MAX_FACES, personOf, type Person } from './engine/regions';
 import { measure } from './engine/scopes';
+import { skyExtent } from './engine/sky';
 import { addExport } from './library';
 import { Renderer, type DeepImage } from './engine/renderer';
 import { decodeRaw, isRaw, readRawInfo, toBitmap } from './raw';
@@ -102,6 +103,7 @@ export function getAnalysis(photo: Photo): Promise<Analysis> {
         setAnalysis(photo.id, {
           state: 'done',
           faces: a.faces.length,
+          sky: skyExtent(a.maskD, a.w, a.h) > 0,
           people: people.map((p) => ({ ...p, face: bitmap ? facePicture(bitmap, p) : '' })),
         });
       },

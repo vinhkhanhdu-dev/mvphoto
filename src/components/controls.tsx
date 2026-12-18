@@ -82,7 +82,7 @@ export const SettingsScope = createContext<{
   set: (name: ParamKey, value: number) => void;
 }>({ get: paramOf, set: (name, value) => useStore.getState().setParam(name, value) });
 
-export function ParamSlider({ name, disabled }: { name: ParamKey; disabled?: boolean }) {
+export function ParamSlider({ name, disabled, track }: { name: ParamKey; disabled?: boolean; track?: string }) {
   const scope = useContext(SettingsScope);
   const value = useStore((s) => scope.get(s, name));
   return (
@@ -90,7 +90,7 @@ export function ParamSlider({ name, disabled }: { name: ParamKey; disabled?: boo
       {...PARAMS[name]}
       value={value}
       disabled={disabled}
-      track={TRACKS[name]}
+      track={track ?? TRACKS[name]}
       onChange={(v) => scope.set(name, v)}
     />
   );

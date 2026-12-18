@@ -46,4 +46,25 @@ describe('findSky', () => {
     expect(Math.max(...findSky(pool.rgba, pool.guide, pool.person).data)).toBe(0);
     expect(skyExtent(new Uint8Array(W * H * 4), W, H)).toBe(0);
   });
+
+  it('finds an orange sunset, and stops at the horizon above blue water', () => {
+    const sunset = photo((_, y) => (y < 70 ? [90 + y * 2, 80 + y * 0.6, 110 - y * 0.6] : [30, 30, 40]));
+    const sky = findSky(sunset.rgba, sunset.guide, sunset.person);
+    expect(at(sky, 20, 10)).toBeGreaterThan(0.9);
+    expect(at(sky, 180, 60)).toBeGreaterThan(0.9);
+    expect(at(sky, 20, 130)).toBeLessThan(0.1);
+
+    const lake = photo((_, y) => (y < 70 ? [150 + y, 195 + y / 2, 240] : [40 + (y - 70) / 4, 110, 150]));
+    const water = findSky(lake.rgba, lake.guide, lake.person);
+    expect(at(water, 20, 30)).toBeGreaterThan(0.9);
+    expect(at(water, 20, 120)).toBeLessThan(0.1);
+    expect(at(water, 180, 150)).toBeLessThan(0.1);
+  });
+
+  it('takes no beige or red wall behind somebody for a sky', () => {
+    for (const c of [[214, 190, 160], [150, 40, 40]]) {
+      const wall = photo((_, y) => c.map((v) => v * (1 - y / 1000)));
+      expect(Math.max(...findSky(wall.rgba, wall.guide, wall.person).data)).toBe(0);
+    }
+  });
 });
