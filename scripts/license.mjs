@@ -1,14 +1,13 @@
 // Activation codes for KVPhoto. The private key stays in license/ on this computer only.
+// The same, with a screen, is `npm run admin`.
 //
 //   npm run license -- init                          make the key pair (once)
 //   npm run license -- <machine code>                a code with no end date
 //   npm run license -- <machine code> --days 365     valid for 365 days from today
 //   npm run license -- <machine code> --until 2027-12-31 --name "Studio An"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { DEVICE_BYTES, dateOfDay, dayOf, fromBase32, machineCode, signLicense } from '../src/license.ts';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { PRIVATE, PUBLIC, issue, lastDayOf } from './licenseKit.mjs';
 
-const PRIVATE = 'license/private.jwk';
-const PUBLIC = 'src/licenseKey.ts';
 const CURVE = { name: 'ECDSA', namedCurve: 'P-256' };
 const fail = (text) => {
   console.error(text);
@@ -32,32 +31,17 @@ if (args[0] === 'init') {
   process.exit(0);
 }
 
-const [code, ...rest] = args;
-if (!code) fail('Cách dùng: npm run license -- <mã máy> [--days N | --until YYYY-MM-DD] [--name "Tên khách"]');
-const device = fromBase32(code);
-if (!device || device.length !== DEVICE_BYTES) fail(`"${code}" không phải mã máy (dạng XXXX-XXXX-XXXX-XXXX).`);
-if (!existsSync(PRIVATE)) fail(`Chưa có khóa ở ${PRIVATE}: chạy "npm run license -- init" trước, hoặc chép khóa đã sao lưu vào đó.`);
-
+const [machine, ...rest] = args;
+if (!machine) fail('Cách dùng: npm run license -- <mã máy> [--days N | --until YYYY-MM-DD] [--name "Tên khách"]');
 const option = (name) => {
   const i = rest.indexOf(name);
   return i >= 0 ? rest[i + 1] : undefined;
 };
-const today = dayOf(Date.now());
-let lastDay = null;
-if (option('--days')) {
-  const days = Number(option('--days'));
-  if (!(days >= 1)) fail('--days cần một số ngày từ 1 trở lên.');
-  lastDay = today + Math.round(days) - 1;
-} else if (option('--until')) {
-  const until = Date.parse(`${option('--until')}T00:00:00Z`);
-  if (Number.isNaN(until)) fail('--until cần ngày dạng YYYY-MM-DD.');
-  lastDay = dayOf(until);
-  if (lastDay < today) fail('Ngày hết hạn đã qua.');
+try {
+  const entry = await issue({ machine, name: option('--name') ?? '', lastDay: lastDayOf({ days: option('--days'), until: option('--until') }) });
+  console.log(`Máy: ${entry.machine}${entry.name ? `\nTên: ${entry.name}` : ''}`);
+  console.log(`Hạn: ${entry.lastDay === null ? 'không giới hạn' : `hết ngày ${entry.lastDay}`}`);
+  console.log(`\nMã kích hoạt:\n${entry.code}`);
+} catch (e) {
+  fail(e.message);
 }
-const name = option('--name') ?? '';
-
-const key = await crypto.subtle.importKey('jwk', JSON.parse(readFileSync(PRIVATE, 'utf8')), CURVE, false, ['sign']);
-const activation = await signLicense({ device, lastDay, madeDay: today, name }, key);
-console.log(`Máy: ${machineCode(device)}${name ? `\nTên: ${name}` : ''}`);
-console.log(`Hạn: ${lastDay === null ? 'không giới hạn' : `hết ngày ${dateOfDay(lastDay).toISOString().slice(0, 10)}`}`);
-console.log(`\nMã kích hoạt:\n${activation}`);

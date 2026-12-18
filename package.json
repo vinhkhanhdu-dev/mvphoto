@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "license": "node scripts/license.mjs",
+    "admin": "node scripts/admin.mjs",
     "apk": "npm run build && cap sync android && node scripts/apk.mjs"
   },
   "dependencies": {

@@ -16,7 +16,15 @@ npm run build    # ra thư mục dist/
 Mỗi máy (điện thoại có app, hoặc trình duyệt trên máy tính) cần một mã kích hoạt riêng. Chưa có mã hợp lệ thì app chỉ hiện màn hình kích hoạt.
 
 1. Người dùng mở app, sao chép hoặc gửi **mã máy** (dạng `XXXX-XXXX-XXXX-XXXX`).
-2. Trên máy tính có khóa bí mật, tạo mã kích hoạt:
+2. Trên máy tính có khóa bí mật, tạo mã kích hoạt. Dễ nhất là màn hình quản trị:
+
+   ```sh
+   npm run admin
+   ```
+
+   Trình duyệt mở trang quản trị (chỉ mở được trên chính máy này): dán mã máy, ghi tên khách, chọn thời hạn (không giới hạn, 30 ngày, 3 tháng, 6 tháng, 1 năm, hoặc tự chọn số ngày / ngày hết hạn), bấm "Tạo mã kích hoạt", rồi "Sao chép tin nhắn gửi khách". Bảng "Mã đã cấp" lưu mọi mã đã tạo, tìm được theo tên hoặc mã máy, có nút "Gia hạn" để cấp mã mới cho cùng máy. Nhấn Ctrl+C trong cửa sổ dòng lệnh để tắt.
+
+   Hoặc dùng dòng lệnh:
 
    ```sh
    npm run license -- XXXX-XXXX-XXXX-XXXX                       # không hết hạn
@@ -26,7 +34,7 @@ Mỗi máy (điện thoại có app, hoặc trình duyệt trên máy tính) c�
 
 3. Gửi lại dòng bắt đầu bằng `KVP1.`; người dùng dán vào app và bấm "Kích hoạt". Không cần mạng.
 
-- Khóa bí mật nằm ở `license/private.jwk` (không đưa lên git). **Sao lưu file này**: mất nó thì không tạo được mã mới cho các bản app đang phát hành. `npm run license -- init` chỉ chạy một lần, khi chưa có khóa; tạo khóa mới sẽ làm mọi mã cũ hết dùng được.
+- Khóa bí mật nằm ở `license/private.jwk`, danh sách mã đã cấp ở `license/issued.json` (cả hai không đưa lên git). **Sao lưu file này**: mất nó thì không tạo được mã mới cho các bản app đang phát hành. `npm run license -- init` chỉ chạy một lần, khi chưa có khóa; tạo khóa mới sẽ làm mọi mã cũ hết dùng được.
 - Mã máy lưu trong dữ liệu của app: gỡ app, xóa dữ liệu app hoặc xóa dữ liệu trình duyệt sẽ ra mã máy mới và cần mã kích hoạt mới. Cập nhật app thì giữ nguyên.
 - Mã có hạn hết hiệu lực sau ngày cuối; app kiểm tra lại mỗi khi được mở lại. Chỉnh lùi đồng hồ máy không kéo dài được hạn.
 - Ở màn Thư viện có dòng "Đã kích hoạt … · Đổi mã" để nhập mã gia hạn.
